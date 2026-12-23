@@ -41,7 +41,7 @@ button, textarea, input { font: inherit; color: inherit; letter-spacing: inherit
 .top, .bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .top { margin: 8px 0 16px; }
 .gear, .back, .link { appearance: none; background: none; border: 0; padding: 0; cursor: pointer; display: inline-flex; align-items: center; min-height: 44px; color: var(--accent); text-decoration: none; }
-.step { display: flex; gap: 18px; } .step a { display: inline-flex; align-items: center; min-height: 44px; text-decoration: none; }
+.step { display: flex; flex: none; gap: 18px; } .step a { white-space: nowrap; display: inline-flex; align-items: center; min-height: 44px; text-decoration: none; }
 .sub, .foot { font-size: 15px; color: var(--muted); }
 .foot { text-align: center; margin-top: 32px; font-size: 13px; }
 .over { font-size: 13px; font-weight: 600; color: var(--muted); margin: 0 0 4px; }

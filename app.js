@@ -278,7 +278,7 @@
     const terms = (c.terms || []).filter((t) => (D.meta.glossary || {})[t]);
     add(rear, [
       h("section.card.answer", null, [
-        h("h2", null, label("answer", "Answer")),
+        h("h2", null, c.kind === "extra" ? "Answer" : label("answer", "Answer")),
         c.correction && h("div.fix", null, [h("b", null, "Corrected. "), blocks(c.correction)]),
         blocks(c.answer),
         c.added && h("div.fix", null, blocks(c.added)),
@@ -330,7 +330,7 @@
     part("Facts from the earlier question", t(c.context));
     part("Question", t(c.q));
     part("Correction to the source", t(c.correction));
-    part(label("answer", "Answer"), t(c.answer));
+    part(c.kind === "extra" ? "Answer" : label("answer", "Answer"), t(c.answer));
     part("Added to the answer", t(c.added));
     part("From first principles", (c.first || []).map((s) => (typeof s === "string" ? plain(s) : (s.t || "") + "\n" + t(s.b))).join("\n"));
     part(label("angle", "In practice"), t(c.angle));
