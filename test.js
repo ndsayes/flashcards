@@ -1,0 +1,40 @@
+// Self-check for the parts that decide what you see next and what is kept.  node test.js
+// Runs app.js with a stand-in for the browser, then tests the queue, the due dates and the merge.
+const fs = require("fs"), path = require("path"), assert = require("assert"), vm = require("vm");
+const saved = {};
+const el = new Proxy(function () {}, { get: (t, k) => (k === Symbol.toPrimitive ? () => "" : k === "dataset" || k === "style" ? {} : el), set: () => true, apply: () => el });
+const win = { UI: { h: () => el, add: () => el }, addEventListener() {}, scrollTo() {} };
+vm.runInNewContext(fs.readFileSync(path.join(__dirname, "app.js"), "utf8"), {
+  window: win, document: el, navigator: {}, history: { replaceState() {} }, location: { hostname: "example.test", hash: "" }, console, setTimeout() {}, clearTimeout() {}, Date, Math, JSON, Object, Promise,
+  localStorage: { getItem: (k) => (k in saved ? saved[k] : null), setItem: (k, v) => (saved[k] = v) }, caches: { open: () => Promise.reject(new Error("none")) },
+});
+const { queue, nextDue, rate, merge, repair, S } = win.FC;
+const at = (s) => new Date(s).getTime(), same = (a, b) => assert.strictEqual(new Date(a).toString(), new Date(b).toString());
+
+// Due dates: wrong comes back in ten minutes, right after 1, 2, 4 and 7 days, from 4 a.m.
+same(nextDue(0, at("2027-01-01T20:00")), at("2027-01-01T20:10"));
+same(nextDue(1, at("2027-01-01T20:00")), at("2027-01-02T04:00"));
+same(nextDue(1, at("2027-01-02T01:00")), at("2027-01-02T04:00")); // after midnight still counts as the evening before
+same(nextDue(4, at("2027-01-01T20:00")), at("2027-01-08T04:00"));
+
+// Rating: right climbs one step, wrong goes back to the start.
+rate("a", true); assert.strictEqual(S.r.a.box, 1);
+rate("a", true); assert.strictEqual(S.r.a.box, 2);
+rate("a", false); assert.strictEqual(S.r.a.box, 0); assert.strictEqual(S.r.a.n, 3); assert.strictEqual(S.r.a.h.length, 3);
+for (let i = 0; i < 9; i++) rate("a", true);
+assert.strictEqual(S.r.a.box, 4);
+
+// Order: due wrong, due right, new priority, new, wrong still waiting. Cards not due yet are left out.
+const now = 1000, r = (x, due) => ({ r: x, due, box: 0, n: 1, h: [], u: 1 });
+Object.assign(S.r, { dueRight: r("right", 500), dueWrong: r("wrong", 600), waiting: r("wrong", 2000), later: r("right", 9000) });
+const cards = [{ id: "new" }, { id: "later" }, { id: "waiting" }, { id: "dueRight" }, { id: "newTop", priority: true }, { id: "dueWrong" }];
+assert.deepStrictEqual(Array.from(queue(cards, now), (c) => c.id), ["dueWrong", "dueRight", "newTop", "new", "waiting"]);
+
+// Merge: the newer record of each card wins, ratings, notes and chats separately, and nothing is dropped.
+const mine = repair({ r: { x: { u: 5, k: "mine" }, y: { u: 1, k: "mine" } }, notes: { x: { u: 1, items: ["mine"] } } });
+const other = repair({ r: { x: { u: 4, k: "theirs" }, y: { u: 2, k: "theirs" }, z: { u: 1, k: "theirs" } }, notes: { x: { u: 9, items: ["theirs"] } }, set: { model: "m", u: 3 } });
+assert.strictEqual(merge(mine, other), true);
+assert.deepStrictEqual([mine.r.x.k, mine.r.y.k, mine.r.z.k, mine.notes.x.items[0], mine.set.model], ["mine", "theirs", "theirs", "theirs", "m"]);
+assert.strictEqual(merge(mine, other), false);
+assert.deepStrictEqual(JSON.parse(JSON.stringify(repair({ r: [], notes: 4 }))), { v: 1, r: {}, notes: {}, chat: {}, set: {} });
+console.log("All checks passed.");

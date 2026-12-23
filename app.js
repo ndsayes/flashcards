@@ -1,0 +1,652 @@
+// Flashcards: screens, spaced review, sync and chat.
+//
+// The cards are not in this public repository. They live in the owner's private data repository, are
+// downloaded with a token kept on the device, and are saved there for offline use. Plain browser
+// JavaScript, no build step. Every tap is written to the device straight away, then synced.
+(function () {
+  "use strict";
+  const { h, add, rich, plain, blocks, fig } = window.UI;
+  const LOCAL = /^(localhost|127\.0\.0\.1)$/.test(location.hostname); // previewing on the owner's computer
+  const BUILD = document.documentElement.dataset.build;
+
+  // The chat relay's address ("" until it is set up). index.html's security policy must allow it too.
+  const RELAY = LOCAL ? "/relay" : "";
+  const API = LOCAL ? "/gh" : "https://api.github.com";
+  const MODELS = [["claude-sonnet-5-6", "Sonnet (faster, cheaper)"], ["claude-opus-5-6", "Opus (deeper)"]];
+
+  // =====================================================================================================
+  // 1. What is saved on this device. Other apps share this web address, so every name starts with "fc.".
+  // =====================================================================================================
+  const load = (k, d) => { try { const v = JSON.parse(localStorage.getItem("fc." + k)); return v == null ? d : v; } catch (e) { return d; } };
+  const store = (k, v) => { try { localStorage.setItem("fc." + k, JSON.stringify(v)); return true; } catch (e) { return false; } };
+
+  // Progress, synced between devices. Each part keeps one record per card, and each record has `u`, the time
+  // it last changed, so ratings, notes and chats merge separately and the newer record of each wins.
+  //   r[id]     { r: "right" | "wrong", box, due, n, h: [[time, rating]], u }
+  //   notes[id] { items: [{ t, text }], u }
+  //   chat[id]  { msgs: [{ role, text }], u }
+  //   set       { model, u }
+  const PARTS = ["r", "notes", "chat"];
+  const repair = (s) => {
+    const o = (x) => (x && typeof x === "object" && !Array.isArray(x) ? x : {});
+    s = o(s);
+    return { v: 1, r: o(s.r), notes: o(s.notes), chat: o(s.chat), set: o(s.set) };
+  };
+  const S = repair(load("state", null));
+  let warned = false;
+  function save() {
+    if (!store("state", S) && !warned) { warned = true; toast("This device would not save progress (storage is full or blocked)."); }
+    scheduleSync();
+  }
+  // Copy newer records from `other` into `mine`. True if anything changed.
+  function merge(mine, other) {
+    let changed = false;
+    for (const p of PARTS) for (const id in other[p]) {
+      const b = other[p][id];
+      if (b && (!mine[p][id] || (b.u || 0) > (mine[p][id].u || 0))) { mine[p][id] = b; changed = true; }
+    }
+    if ((other.set.u || 0) > (mine.set.u || 0)) { mine.set = other.set; changed = true; }
+    return changed;
+  }
+
+  function theme() {
+    if (load("theme", "") === "light") document.documentElement.dataset.theme = "light";
+    else delete document.documentElement.dataset.theme;
+  }
+  theme();
+
+  // =====================================================================================================
+  // 2. The cards, and when each one comes back.
+  // =====================================================================================================
+  let D = { meta: { title: "Flashcards", sections: [], labels: {}, glossary: {} }, cards: [] };
+  let byId = {};
+  function setCards(data) {
+    D = data;
+    byId = {};
+    D.cards.forEach((c) => (byId[c.id] = c));
+  }
+  const inSection = (code) => D.cards.filter((c) => c.section === code);
+  const sectionOf = (code) => D.meta.sections.find((s) => s.code === code) || { title: code };
+  const label = (k, d) => (D.meta.labels || {})[k] || d;
+  const rec = (id) => S.r[id] || null;
+
+  // Days until a card returns after 1, 2, 3, 4+ right answers in a row. Wrong goes back to the start: ten minutes.
+  const DAYS = [0, 1, 2, 4, 7];
+  const SOON = 10 * 60e3;
+  function nextDue(box, now) {
+    if (!box) return now + SOON;
+    const d = new Date(now);
+    d.setHours(4, 0, 0, 0); // due from early morning, so an evening card is ready the next day at any hour
+    if (now < d.getTime()) d.setDate(d.getDate() - 1); // before 4 a.m. still counts as the evening before
+    d.setDate(d.getDate() + DAYS[box]);
+    return d.getTime();
+  }
+  function rate(id, right) {
+    const now = Date.now(), e = rec(id) || { box: 0, n: 0, h: [] };
+    const box = right ? Math.min(e.box + 1, DAYS.length - 1) : 0;
+    S.r[id] = { r: right ? "right" : "wrong", box, due: nextDue(box, now), n: e.n + 1, h: e.h.concat([[now, right ? 1 : 0]]).slice(-20), u: now };
+    save();
+  }
+
+  // The order to study a set of cards in: wrong ones that are due, other due ones, then new cards (top
+  // priority first), then wrong ones still inside their ten minutes. Cards not due yet are left out.
+  function queue(cards, now) {
+    const pick = (f) => cards.filter(f);
+    const byDue = (a, b) => rec(a.id).due - rec(b.id).due;
+    const due = (c) => rec(c.id) && rec(c.id).due <= now;
+    const wrong = (c) => rec(c.id) && rec(c.id).r === "wrong";
+    return [].concat(
+      pick((c) => due(c) && wrong(c)).sort(byDue),
+      pick((c) => due(c) && !wrong(c)).sort(byDue),
+      pick((c) => !rec(c.id) && c.priority), pick((c) => !rec(c.id) && !c.priority),
+      pick((c) => wrong(c) && !due(c)).sort(byDue));
+  }
+  // What a study link covers: a section, the top-priority cards, or everything due in sections already started.
+  const SCOPES = {
+    due: { name: "Due today", cards: () => D.cards.filter((c) => rec(c.id)) },
+    priority: { name: "Top priority", cards: () => D.cards.filter((c) => c.priority) },
+  };
+  const scopeOf = (k) => SCOPES[k] || { name: sectionOf(k).title, cards: () => inSection(k) };
+  window.FC = { queue, nextDue, rate, merge, repair, S }; // for the self-check (test.js)
+
+  // =====================================================================================================
+  // 3. Screens. The address after # says which one, so Back works.
+  // =====================================================================================================
+  const view = () => document.getElementById("view");
+  const go = (hash) => { location.hash = hash; };
+  const plural = (n, w) => n + " " + w + (n === 1 ? "" : "s");
+  function toast(text, button) {
+    const t = document.getElementById("toast");
+    t.textContent = "";
+    add(t, [text, button]);
+    t.hidden = false;
+    clearTimeout(toast.timer);
+    if (!button) toast.timer = setTimeout(() => (t.hidden = true), 3500);
+  }
+  function copy(text, done) {
+    const bad = () => toast("Could not copy here. Select the text and copy it by hand.");
+    if (navigator.clipboard) navigator.clipboard.writeText(text).then(() => toast(done), bad);
+    else bad();
+  }
+  const back = (href, text) => h("a.back", { href }, "‹ " + text);
+  const when = (ms) => new Date(ms).toLocaleString("en-CA", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+
+  let shown = ""; // the screen being shown, as a hash
+  function route(keep) {
+    const [, name, arg] = /^#\/([a-z]+)(?:\/(.+))?$/.exec(location.hash) || [null, "home", ""];
+    const y = keep ? window.scrollY : 0;
+    const draw = { home, section, study, card: browse, settings }[name] || home;
+    shown = location.hash || "#/home";
+    store("route", shown);
+    const v = view();
+    v.textContent = "";
+    v.className = "view s-" + name;
+    draw(v, decodeURIComponent(arg || ""));
+    window.scrollTo(0, y);
+  }
+
+  function progress(cards) {
+    const c = { right: 0, wrong: 0 };
+    cards.forEach((x) => { const e = rec(x.id); if (e) c[e.r]++; });
+    const left = cards.length - c.right - c.wrong;
+    return h("div.pbar", { role: "img", "aria-label": `${c.right} right, ${c.wrong} wrong, ${left} not tried` },
+      [["right", c.right], ["wrong", c.wrong], ["none", left]].map(([k, n]) => n > 0 && h("i." + k, { style: "flex:" + n })));
+  }
+
+  function home(v) {
+    const now = Date.now();
+    add(v, h("header.top", null, [h("h1", null, D.meta.title), h("a.gear", { href: "#/settings" }, "Settings")]));
+    if (!D.cards.length) {
+      add(v, h("section.card", null, [
+        h("h2", null, conn ? "Getting your cards" : "Connect this device"),
+        h("p", null, conn ? sync.error || "This takes a few seconds the first time." : "Your cards are kept in your private repository. Connect once and they stay on this device, even with no signal."),
+        h("a.btn.pri.wide", { href: "#/settings" }, conn ? "Open Settings" : "Connect"),
+      ]));
+      return;
+    }
+    const due = queue(SCOPES.due.cards(), now).length;
+    const pr = SCOPES.priority.cards(), prLeft = queue(pr, now).length;
+    add(v, [
+      due > 0 && h("a.continue", { href: "#/study/due" }, [h("b", null, "Review " + plural(due, "due card")), h("span", null, "From sections you have started")]),
+      pr.length > 0 && h("a.continue.alt", { href: "#/study/priority" }, [h("b", null, "Top priority"), h("span", null, prLeft ? `${prLeft} of ${pr.length} to do now` : "All done for now")]),
+      h("h2.list-title", null, "Sections"),
+      h("ul.list", null, D.meta.sections.filter((s) => inSection(s.code).length).map((s) => {
+        const cards = inSection(s.code), started = cards.filter((c) => rec(c.id));
+        const d = queue(started, now).length;
+        return h("li", null, h("a.item", { href: "#/section/" + s.code }, [
+          h("span.item-t", null, s.title),
+          h("span.item-s", null, started.length ? `${started.length} of ${cards.length} tried` + (d ? ` · ${d} due` : "") : plural(cards.length, "card")),
+          progress(cards),
+        ]));
+      })),
+      h("p.foot", null, plural(D.cards.length, "card") + " · version " + BUILD),
+    ]);
+  }
+
+  function tags(c) {
+    return h("div.tags", null, [
+      h("span.tag", null, c.kind), c.page && h("span.tag", null, "Page " + c.page),
+      c.priority && h("span.tag.pri", null, "Top priority"),
+    ]);
+  }
+
+  function section(v, code) {
+    const cards = inSection(code), left = queue(cards, Date.now()).length;
+    add(v, [
+      back("#/home", "Sections"),
+      h("h1", null, sectionOf(code).title),
+      progress(cards),
+      left ? h("a.btn.pri.wide", { href: "#/study/" + code }, "Study " + plural(left, "card"))
+        : h("p.sub", null, "Nothing due here right now. Next one: " + when(Math.min(...cards.map((c) => rec(c.id).due)))),
+      h("ul.list", null, cards.map((c) => h("li", null, h("a.item.q", { href: "#/card/" + c.id }, [
+        h("span.dot." + (rec(c.id) ? rec(c.id).r : "none"), { role: "img", "aria-label": rec(c.id) ? rec(c.id).r : "not tried" }),
+        h("span.item-t", null, plain(c.q[0])),
+        h("span.item-s", null, [c.n ? c.n + " · " : "", c.kind, c.priority ? " · top priority" : ""]),
+      ])))),
+    ]);
+  }
+
+  // Study mode: the head of the queue, one card at a time. The open card is remembered, so closing the app
+  // mid-card reopens the same one.
+  function study(v, key) {
+    const scope = scopeOf(key), q = queue(scope.cards(), Date.now());
+    const up = SCOPES[key] ? ["#/home", "Sections"] : ["#/section/" + key, scope.name];
+    let at = load("at", {});
+    let c = at.key === key && at.id && q.some((x) => x.id === at.id) ? byId[at.id] : null;
+    if (!c) {
+      // Never repeat the card just rated while another one is waiting.
+      c = q.find((x) => x.id !== at.last) || q[0];
+      at = { key, id: c && c.id, last: at.last, flipped: false };
+      store("at", at);
+    }
+    if (!c) {
+      add(v, [back(...up), h("section.card.done", null, [h("h2", null, "Done for now"), h("p", null, "Wrong ones come back in ten minutes, right ones after a day, then two, four and seven."), h("a.btn.pri.wide", { href: "#/home" }, "Back to sections")])]);
+      return;
+    }
+    add(v, h("div.bar", null, [back(...up), h("span.sub", null, plural(q.length, "card") + " to go")]));
+    drawCard(v, c, at.flipped, () => { at.flipped = true; store("at", at); }, (right) => {
+      rate(c.id, right);
+      store("at", { key, last: c.id });
+      route();
+    });
+  }
+
+  function browse(v, id) {
+    const c = byId[id];
+    if (!c) { add(v, [back("#/home", "Sections"), h("p", null, "That card is not on this device.")]); return; }
+    const list = inSection(c.section), i = list.indexOf(c);
+    const link = (x, t) => (x ? h("a", { href: "#/card/" + x.id }, t) : h("span"));
+    add(v, h("div.bar", null, [back("#/section/" + c.section, sectionOf(c.section).title), h("span.step", null, [link(list[i - 1], "‹ Previous"), link(list[i + 1], "Next ›")])]));
+    drawCard(v, c, false, null, (right) => { rate(c.id, right); toast(right ? "Marked right." : "Marked wrong. It comes back soon."); if (list[i + 1]) go("#/card/" + list[i + 1].id); else go("#/section/" + c.section); });
+  }
+
+  // =====================================================================================================
+  // 4. A card. Front: the question and any facts carried over from an earlier one. Back: the answer first,
+  //    its picture, then the added parts, which open on a tap.
+  // =====================================================================================================
+  function drawCard(v, c, flipped, onFlip, onRate) {
+    const main = h("article.main"), side = h("aside.side");
+    add(v, h("div.cols", null, [main, side]));
+    const rear = h("div.back-side", { hidden: !flipped });
+    const showBtn = h("button.btn.pri", { type: "button", onclick: flip }, "Show answer");
+    const rateRow = h("div.rate", null, [
+      h("button.rbtn.wrong", { type: "button", onclick: () => onRate(false) }, "Wrong"),
+      h("button.rbtn.right", { type: "button", onclick: () => onRate(true) }, "Right"),
+    ]);
+    const askBtn = h("button.btn.ask-btn", { type: "button", onclick: () => { side.classList.add("open"); side.scrollIntoView({ behavior: "smooth", block: "start" }); } }, "Ask Claude");
+    const foot = h("div.actions", null, h("div.actions-in"));
+    function flip() {
+      flipped = true;
+      rear.hidden = false;
+      if (onFlip) onFlip();
+      actions();
+      chat.flipped(true);
+    }
+    function actions() {
+      foot.firstChild.textContent = "";
+      add(foot.firstChild, [askBtn, flipped ? rateRow : showBtn]);
+    }
+
+    add(main, [
+      h("p.over", null, [sectionOf(c.section).title, c.n ? " " + c.n : ""]),
+      tags(c),
+      c.context && h("section.context", null, [h("p.over", null, "From the earlier question"), blocks(c.context)]),
+      h("div.question", null, c.q.map((x, i) => rich(i === c.q.length - 1 ? "h1" : "p", x))),
+      rear,
+    ]);
+    const fold = (title, body, open) => h("details.fold", { open }, [h("summary", null, title), h("div.fold-b", null, body)]);
+    const terms = (c.terms || []).filter((t) => (D.meta.glossary || {})[t]);
+    add(rear, [
+      h("section.card.answer", null, [
+        h("h2", null, label("answer", "Answer")),
+        c.correction && h("div.fix", null, [h("b", null, "Corrected. "), blocks(c.correction)]),
+        blocks(c.answer),
+        c.added && h("div.fix", null, blocks(c.added)),
+      ]),
+      c.picture && h("section.card", null, [h("h2", null, "The picture"), c.picture.map(fig)]),
+      terms.length > 0 && fold("Words on this card", h("dl", null, terms.map((t) => [rich("dt", D.meta.glossary[t][0]), rich("dd", D.meta.glossary[t][1])]))),
+      fold("From first principles", (c.first || []).map((s, i) =>
+        typeof s === "string" ? rich("p", s) : h("div.fstep", null, [s.t && h("h3", null, [h("span.n", null, i + 1), s.t]), blocks(s.b)]))),
+      c.angle && fold(label("angle", "In practice"), blocks(c.angle)),
+      (c.deals || c.dealsPending) && fold("Real deals", [
+        (c.deals || []).map((d) => h("div.deal", { class: d.say ? "say" : "" }, [
+          d.say && h("p.over", null, "Say this one"),
+          rich("h3", d.name), blocks(d.b),
+          h("p.src", null, d.src.map(([t, url]) => (/^https:\/\//.test(url || "") ? h("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, t) : t)).flatMap((x, i) => (i ? [" · ", x] : [x]))),
+        ])),
+        c.dealsPending && rich("p.pending", c.dealsPending),
+      ]),
+      c.push && fold("If they push", [rich("p.push-q", c.push.q), h("details.inner", null, [h("summary", null, "Show the answer"), blocks(c.push.a)])]),
+      notes(c),
+    ]);
+    add(v, foot);
+    const chat = chatPanel(c, side, () => flipped, () => { const n = rear.querySelector(".notes"); n.replaceWith(notes(c)); });
+    actions();
+  }
+
+  // My notes on a card: typed here, or saved from the chat.
+  function notes(c) {
+    const items = (S.notes[c.id] || { items: [] }).items;
+    const box = h("section.notes", null);
+    const put = (list) => { S.notes[c.id] = { items: list, u: Date.now() }; save(); box.replaceWith(notes(c)); };
+    const field = h("textarea.field", { rows: 2, placeholder: "Add a note", "aria-label": "Add a note" });
+    return add(box, [
+      h("h2", null, "My notes"),
+      items.map((n) => h("div.note", null, [h("div", null, marked(n.text)), h("button.link", { type: "button", onclick: () => put(items.filter((x) => x !== n)) }, "Delete")])),
+      field,
+      h("button.btn", { type: "button", onclick: () => { if (field.value.trim()) put(items.concat({ t: Date.now(), text: field.value.trim() })); } }, "Save note"),
+    ]);
+  }
+
+  // =====================================================================================================
+  // 5. Chat about one card. The relay (a small script with the API key) passes it to Claude.
+  // =====================================================================================================
+  // The card as text, for the chat and for "Copy for Claude".
+  function cardText(c) {
+    const out = [];
+    const t = (list) => (list || []).map((b) => (typeof b === "string" ? plain(b) : b.h ? plain(b.h) : b.ul ? b.ul.map((x) => "- " + plain(x)).join("\n") : b.eq ? plain(b.eq) : "")).filter(Boolean).join("\n");
+    const part = (title, body) => body && out.push("## " + title + "\n" + body);
+    part("Card", sectionOf(c.section).title + (c.n ? " " + c.n : "") + (c.page ? ", page " + c.page : ""));
+    part("Facts from the earlier question", t(c.context));
+    part("Question", t(c.q));
+    part("Correction to the source", t(c.correction));
+    part(label("answer", "Answer"), t(c.answer));
+    part("Added to the answer", t(c.added));
+    part("From first principles", (c.first || []).map((s) => (typeof s === "string" ? plain(s) : (s.t || "") + "\n" + t(s.b))).join("\n"));
+    part(label("angle", "In practice"), t(c.angle));
+    part("Real deals", (c.deals || []).map((d) => plain(d.name) + ": " + t(d.b) + " Source: " + d.src.map((x) => x.filter(Boolean).join(" ")).join("; ")).join("\n"));
+    part("Follow-up", c.push && plain(c.push.q) + "\n" + t(c.push.a));
+    return out.join("\n\n");
+  }
+
+  // Claude's replies use **bold**, "- " lists and blank lines; draw just those.
+  function marked(text) {
+    const inline = (s) => s.split(/\*\*(.+?)\*\*/).map((x, i) => (i % 2 ? h("b", null, x) : x));
+    return String(text).split(/\n{2,}/).map((para) => {
+      const lines = para.split("\n"), out = [];
+      let list = null;
+      lines.forEach((l) => {
+        const m = /^\s*(?:[-*•]|\d+[.)])\s+(.*)/.exec(l);
+        if (m) { if (!list) out.push((list = h(/^\s*\d/.test(l) ? "ol" : "ul"))); add(list, h("li", null, inline(m[1]))); }
+        else if (l.trim()) { list = null; out.push(h("p", null, inline(l.replace(/^#+\s*/, "")))); }
+      });
+      return out;
+    });
+  }
+
+  const SHORTCUTS = [
+    ["Explain it more simply", "Explain this more simply, from a concrete example."],
+    ["Same question, new numbers", "Ask me the same question with new numbers. Don't show the working or the answer until I've tried it."],
+    ["Ask me why", "Ask me two follow-up \"why?\" questions about this card, one at a time. Wait for my answer to the first before asking the second."],
+    ["Check my answer", null],
+  ];
+  function chatPanel(c, side, isFlipped, onNote) {
+    const log = h("div.log", { "aria-live": "polite" });
+    const hint = h("p.sub");
+    const err = h("p.no", { role: "alert" });
+    const field = h("textarea.field", { rows: 3, placeholder: "Ask about this card", "aria-label": "Your question" });
+    const sendBtn = h("button.btn.pri", { type: "button", onclick: () => send(field.value) }, "Send");
+    let checking = false, busy = false;
+    const msgs = () => (S.chat[c.id] || { msgs: [] }).msgs;
+    const keep = (list) => { S.chat[c.id] = { msgs: list.slice(-60), u: Date.now() }; save(); };
+    const bubble = (m) => h("div.msg." + m.role, null, [
+      h("div", null, marked(m.text)),
+      m.role === "assistant" && h("button.link", { type: "button", onclick: () => {
+        const old = (S.notes[c.id] || { items: [] }).items;
+        S.notes[c.id] = { items: old.concat({ t: Date.now(), text: m.text }), u: Date.now() };
+        save(); onNote(); toast("Saved to this card's notes.");
+      } }, "Save to card"),
+    ]);
+    const latest = () => (log.scrollTop = log.scrollHeight);
+    const draw = () => { log.textContent = ""; add(log, msgs().map(bubble)); latest(); };
+
+    async function send(text) {
+      text = text.trim();
+      if (!text || busy) return;
+      if (checking) text = "Check my answer. Tell me what was right, what was wrong and what was missing.\n\nMy answer: " + text;
+      busy = sendBtn.disabled = true;
+      err.textContent = "";
+      const ask = msgs().concat({ role: "user", text });
+      draw();
+      const live = h("div", null, h("p.sub", null, "Thinking…"));
+      add(log, [bubble({ role: "user", text }), h("div.msg.assistant", null, live)]);
+      latest();
+      let answer = "";
+      try {
+        if (!RELAY) throw new Error("The chat is not set up yet.");
+        if (!LOCAL && !(conn && conn.pass)) throw new Error("Add the app password in Settings to use the chat.");
+        const res = await fetch(RELAY, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: "Bearer " + ((conn && conn.pass) || "local") },
+          body: JSON.stringify({ model: S.set.model || MODELS[0][0], flipped: isFlipped(), card: cardText(c), messages: ask.map((m) => ({ role: m.role, content: m.text })) }),
+        });
+        if (!res.ok) throw new Error((await res.text()).slice(0, 200) || "The chat answered with an error (" + res.status + ").");
+        // One small JSON object per line: { t: text } as it is written, then { end } or { error }.
+        const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+        let buf = "", ended = false;
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          const lines = (buf + value).split("\n");
+          buf = lines.pop();
+          for (const l of lines) {
+            const x = JSON.parse(l);
+            if (x.error) throw new Error(x.error);
+            if (x.t) { answer += x.t; live.textContent = ""; add(live, marked(answer)); latest(); }
+            if (x.end) ended = true;
+          }
+        }
+        if (!ended || !answer) throw new Error("The answer was cut off. Send it again.");
+        keep(ask.concat({ role: "assistant", text: answer }));
+        field.value = "";
+        setChecking(false);
+        draw();
+      } catch (e) {
+        // Nothing half-finished is saved. The question stays in the box so it can be sent again.
+        draw();
+        err.textContent = (e instanceof TypeError ? "The chat can't connect right now." : e.message) + " The card and everything else still work. You can also use Copy for Claude.";
+      }
+      busy = sendBtn.disabled = false;
+    }
+    function setChecking(on) {
+      checking = on;
+      field.placeholder = on ? "Type or dictate what you'd say out loud" : "Ask about this card";
+    }
+    function flipped(f) { hint.textContent = f ? "" : "Hints only until you show the answer."; }
+
+    add(side, [
+      h("div.bar", null, [h("h2", null, "Ask Claude"), h("button.link", { type: "button", onclick: () => { if (msgs().length && confirm("Clear this card's chat?")) { keep([]); draw(); } } }, "Clear")]),
+      hint, log, err,
+      h("div.chips", null, SHORTCUTS.map(([name, text]) => h("button.chip", { type: "button", onclick: () => {
+        if (text) { setChecking(false); send(text); } else { setChecking(true); field.focus(); }
+      } }, name))),
+      field,
+      h("div.btn-row", null, [sendBtn, h("button.btn", { type: "button", onclick: () => copy(cardText(c) + "\n\n## My question\n" + (field.value.trim() || "Help me understand this card."), "Copied. Paste it into the Claude app.") }, "Copy for Claude")]),
+    ]);
+    flipped(isFlipped());
+    draw();
+    return { flipped };
+  }
+
+  // =====================================================================================================
+  // 6. Sync with the private data repository.
+  //    cards.json is read from the main branch. progress.json is read, merged and written on the "progress"
+  //    branch, a few seconds after a change. Changes made offline wait on the device and go out later.
+  // =====================================================================================================
+  let conn = load("conn", null); // { repo, token, pass }: only on this device, never inside progress.json
+  const sync = { busy: false, again: false, timer: null, error: "", at: load("syncedAt", 0) };
+  // Commits carry the owner's GitHub no-reply address, so no personal email is stamped on them.
+  const AUTHOR = { name: "Flashcards", email: "332296386+ndsayes@users.noreply.github.com" };
+  const enc = (s) => new TextEncoder().encode(s);
+  const b64 = (bytes) => { let s = ""; for (let i = 0; i < bytes.length; i += 8192) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192)); return btoa(s); };
+
+  async function gh(path, opt, c) {
+    c = c || conn;
+    opt = opt || {};
+    let r;
+    try {
+      r = await fetch(API + "/repos/" + c.repo + path, Object.assign({ cache: "no-store" }, opt, { headers: Object.assign({ Authorization: "Bearer " + c.token, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" }, opt.headers) }));
+    } catch (e) { throw new Error("No connection to GitHub. Changes wait on this device."); }
+    if (r.status === 401) throw new Error("GitHub did not accept the token. It may have expired: make a new one and connect again.");
+    return r;
+  }
+  // Raw form, because GitHub's normal form stops at 1 MB.
+  const raw = (path, extra) => gh("/contents/" + path, { headers: Object.assign({ Accept: "application/vnd.github.raw+json" }, extra) });
+  // The raw form leaves out the file's id, which a save must name. It is a SHA-1 of the content, so work it out.
+  async function blobId(bytes) {
+    const head = enc("blob " + bytes.length + "\0"), all = new Uint8Array(head.length + bytes.length);
+    all.set(head); all.set(bytes, head.length);
+    return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-1", all)), (b) => b.toString(16).padStart(2, "0")).join("");
+  }
+
+  async function savedCards() {
+    try { const r = await (await caches.open("fcdata")).match("cards.json"); return r ? await r.json() : null; } catch (e) { return null; }
+  }
+  // Download the cards if they changed. True if new ones arrived.
+  async function pullCards() {
+    const tag = D.cards.length ? load("cardsTag", "") : "";
+    const r = await raw("cards.json", tag ? { "If-None-Match": tag } : null);
+    if (r.status === 304) return false;
+    if (!r.ok) throw new Error("Could not find the cards in " + conn.repo + " (" + r.status + ").");
+    const text = await r.text();
+    setCards(JSON.parse(text));
+    await (await caches.open("fcdata")).put("cards.json", new Response(text));
+    store("cardsTag", r.headers.get("ETag") || "");
+    return true;
+  }
+  // Read the shared copy, merge, and write back if this device has something newer. False if another device
+  // saved in between, in which case it must be done again.
+  async function pushProgress() {
+    const r = await raw("progress.json?ref=progress");
+    if (!r.ok && r.status !== 404) throw new Error("GitHub answered with an error (" + r.status + ").");
+    const bytes = r.ok ? new Uint8Array(await r.arrayBuffer()) : null;
+    let got = false;
+    if (bytes) {
+      let other;
+      try { other = JSON.parse(new TextDecoder().decode(bytes)); } catch (e) { throw new Error("progress.json in the repository is damaged. Nothing was overwritten."); }
+      got = merge(S, repair(other));
+      if (got) store("state", S);
+      if (JSON.stringify(repair(other)) === S_text()) return { ok: true, got, sent: S_text() };
+    }
+    const text = S_text();
+    const put = await gh("/contents/progress.json", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ message: "Progress", branch: "progress", content: b64(enc(text)), sha: bytes ? await blobId(bytes) : undefined, author: AUTHOR, committer: AUTHOR }) });
+    if (put.status === 409 || put.status === 422) return { ok: false, got, sent: text };
+    if (!put.ok) throw new Error(put.status === 403 || put.status === 404 ? "This token can't write to " + conn.repo + ". It needs Contents: Read and write." : "GitHub answered with an error (" + put.status + ").");
+    return { ok: true, got, sent: text };
+  }
+  // Records can arrive in any order, so sort them: two devices with the same progress then write the same text.
+  function S_text() {
+    const sorted = (o) => Object.keys(o).sort().reduce((a, k) => ((a[k] = o[k]), a), {});
+    PARTS.forEach((p) => (S[p] = sorted(S[p])));
+    return JSON.stringify(S);
+  }
+
+  function scheduleSync() {
+    if (!conn) return;
+    store("dirty", true);
+    clearTimeout(sync.timer);
+    sync.timer = setTimeout(syncNow, 4000);
+  }
+  async function syncNow() {
+    if (!conn) return;
+    if (sync.busy) { sync.again = true; return; }
+    clearTimeout(sync.timer);
+    sync.busy = true;
+    sync.error = "";
+    showStatus();
+    let redraw = false;
+    try {
+      redraw = await pullCards();
+      let res, tries = 0;
+      do res = await pushProgress(); while (!res.ok && ++tries < 4);
+      if (!res.ok) throw new Error("GitHub kept refusing the save. It will try again.");
+      redraw = redraw || res.got;
+      if (S_text() === res.sent) store("dirty", false); else sync.again = true; // changed while sending
+      sync.at = Date.now();
+      store("syncedAt", sync.at);
+    } catch (e) { sync.error = e.message; }
+    sync.busy = false;
+    showStatus();
+    // Refresh lists only. An open card or a half-typed setting is never pulled out from under a thumb.
+    if ((redraw || !D.cards.length) && /^#\/(home|section)/.test(shown)) route(true);
+    if (sync.again) { sync.again = false; scheduleSync(); }
+  }
+
+  // =====================================================================================================
+  // 7. Settings
+  // =====================================================================================================
+  const status = () => (!conn ? "" : sync.busy ? "Syncing…" : sync.error || (load("dirty", false) ? "Changes waiting to be sent." : sync.at ? "Synced " + when(sync.at) : "Not synced yet."));
+  function showStatus() {
+    const el = document.getElementById("status");
+    if (el) { el.textContent = status(); el.classList.toggle("no", !!sync.error); }
+  }
+  // A setup code carries the repository, token and app password to another device in one paste.
+  const setupCode = (c) => "fc1:" + b64(enc(JSON.stringify(c)));
+  function readCode(s) {
+    const m = /^fc1:([A-Za-z0-9+/=]+)$/.exec(s.trim());
+    if (!m) return null;
+    try { return JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(m[1]), (x) => x.charCodeAt(0)))); } catch (e) { return null; }
+  }
+  const input = (id, props) => h("input.field", Object.assign({ id, autocomplete: "off", autocapitalize: "off", spellcheck: "false" }, props));
+
+  function settings(v) {
+    add(v, [back("#/home", "Sections"), h("h1", null, "Settings")]);
+    const msg = h("p.sub", { "aria-live": "polite" });
+    if (conn) {
+      add(v, h("section.card", null, [
+        h("h2", null, "Sync"),
+        h("p", { id: "status", "aria-live": "polite" }, status()),
+        h("p.sub", null, "Cards and progress are kept in " + conn.repo + ", which is private."),
+        h("div.btn-row", null, [
+          h("button.btn", { type: "button", onclick: syncNow }, "Sync now"),
+          h("button.btn", { type: "button", onclick: () => copy(setupCode(conn), "Setup code copied.") }, "Copy setup code"),
+        ]),
+        h("p.sub", null, "To add another device, open this page there and paste the setup code into the token box. It contains your token and app password, so send it only to yourself and delete it afterwards."),
+        h("button.link", { type: "button", onclick: () => {
+          if (!confirm("Disconnect this device? Its token, password, cards and progress are removed here. Everything already synced stays in your repository.")) return;
+          Object.keys(localStorage).filter((k) => k.startsWith("fc.")).forEach((k) => localStorage.removeItem(k));
+          caches.delete("fcdata").finally(() => { location.hash = "#/home"; location.reload(); });
+        } }, "Disconnect this device"),
+      ]));
+    } else {
+      const owner = location.hostname.split(".")[0];
+      const repo = input("repo", { value: LOCAL ? "local/data" : owner + "/flashcards-data" });
+      const token = input("token", { type: "password", placeholder: "github_pat_… or a setup code" });
+      const pass = input("pass", { type: "password", placeholder: "Only needed for the chat" });
+      const btn = h("button.btn.pri.wide", { type: "button", onclick: async () => {
+        const c = readCode(token.value) || { repo: repo.value.trim(), token: token.value.trim(), pass: pass.value.trim() };
+        if (!/^[\w.-]+\/[\w.-]+$/.test(c.repo || "") || !c.token) { msg.textContent = "Fill in the repository (owner/name) and the token."; return; }
+        btn.disabled = true;
+        msg.textContent = "Connecting…";
+        try {
+          const r = await gh("", null, c);
+          if (!r.ok) throw new Error("Repository not found. Check the name, and that the token was given access to it.");
+          if (!(await r.json()).private) throw new Error("That repository is public. Use a private one, because it holds your cards.");
+          conn = c;
+          store("conn", conn);
+          store("dirty", true);
+          await syncNow();
+          if (sync.error) throw new Error(sync.error);
+          go("#/home");
+        } catch (e) { msg.textContent = e.message; btn.disabled = false; }
+      } }, "Connect");
+      add(v, h("section.card", null, [
+        h("h2", null, "Connect this device"),
+        h("label", { for: "token" }, "GitHub token, or a setup code from another device"), token,
+        h("label", { for: "pass" }, "App password"), pass,
+        h("label", { for: "repo" }, "Private data repository"), repo,
+        btn, msg,
+        h("p.sub", null, "The token should reach only that repository, with Contents set to Read and write. It stays on this device and is sent only to GitHub."),
+      ]));
+    }
+    const choice = (title, sub, options, current, pick) => h("section.card", null, [h("h2", null, title), h("p.sub", null, sub),
+      h("div.chips", null, options.map(([k, name]) => h("button.chip", { type: "button", "aria-pressed": String(k === current), onclick: () => { pick(k); route(true); } }, name)))]);
+    add(v, [
+      choice("Chat model", "Used by Ask Claude on all your devices.", MODELS, S.set.model || MODELS[0][0], (k) => { S.set = { model: k, u: Date.now() }; save(); }),
+      choice("Appearance", "For this device only.", [["", "Follow system"], ["light", "Always light"]], load("theme", ""), (k) => { store("theme", k); theme(); }),
+      h("p.foot", null, "Version " + BUILD),
+    ]);
+  }
+
+  // =====================================================================================================
+  // 8. Start-up
+  // =====================================================================================================
+  async function boot() {
+    let data = await savedCards();
+    if (!conn && LOCAL) data = await fetch("/dev/cards.json").then((r) => (r.ok ? r.json() : data), () => data);
+    if (data) setCards(data);
+    window.addEventListener("hashchange", () => route());
+    if (!location.hash) history.replaceState(null, "", load("route", "#/home"));
+    route();
+    syncNow();
+    if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+    document.addEventListener("visibilitychange", () => { if (conn && (document.visibilityState === "visible" || load("dirty", false))) syncNow(); });
+    window.addEventListener("online", syncNow);
+    if ("serviceWorker" in navigator) {
+      const had = !!navigator.serviceWorker.controller;
+      navigator.serviceWorker.register("sw.js").then((reg) => document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") reg.update().catch(() => {}); }), () => {});
+      navigator.serviceWorker.addEventListener("controllerchange", () => { if (had) toast("A new version is ready. ", h("button.link", { type: "button", onclick: () => location.reload() }, "Reload")); });
+    }
+  }
+  boot();
+})();
