@@ -21,16 +21,17 @@
   const store = (k, v) => { try { localStorage.setItem("fc." + k, JSON.stringify(v)); return true; } catch (e) { return false; } };
 
   // Progress, synced between devices. Each part keeps one record per card, and each record has `u`, the time
-  // it last changed, so ratings, notes and chats merge separately and the newer record of each wins.
+  // it last changed, so each part merges separately and the newer record of each card wins.
   //   r[id]     { r: "right" | "wrong", box, due, n, h: [[time, rating]], u }
   //   notes[id] { items: [{ t, text }], u }
   //   chat[id]  { msgs: [{ role, text }], u }
+  //   mine[id]  { items: [{ t, text, r }], u }   my own answers; r is 1 or 0 once marked right or wrong
   //   set       { model, u }
-  const PARTS = ["r", "notes", "chat"];
+  const PARTS = ["r", "notes", "chat", "mine"];
   const repair = (s) => {
     const o = (x) => (x && typeof x === "object" && !Array.isArray(x) ? x : {});
     s = o(s);
-    return { v: 1, r: o(s.r), notes: o(s.notes), chat: o(s.chat), set: o(s.set) };
+    return { v: 1, r: o(s.r), notes: o(s.notes), chat: o(s.chat), mine: o(s.mine), set: o(s.set) };
   };
   const S = repair(load("state", null));
   let warned = false;
@@ -81,7 +82,17 @@
     d.setDate(d.getDate() + DAYS[box]);
     return d.getTime();
   }
+  // My answers to a card, oldest first. Sending the same words again (after a failed send, say) is one answer.
+  const tries = (id) => (S.mine[id] || { items: [] }).items;
+  const setTries = (id, items) => { S.mine[id] = { items, u: Date.now() }; save(); };
+  function addTry(id, text) {
+    const last = tries(id).slice(-1)[0];
+    if (!last || last.text !== text || last.r != null) setTries(id, tries(id).concat({ t: Date.now(), text }));
+  }
+  const SITTING = 2 * 3600e3; // an answer this recent belongs to the card being marked now
   function rate(id, right) {
+    const last = tries(id).slice(-1)[0];
+    if (last && last.r == null && Date.now() - last.t < SITTING) setTries(id, tries(id).slice(0, -1).concat(Object.assign({}, last, { r: right ? 1 : 0 })));
     const now = Date.now(), e = rec(id) || { box: 0, n: 0, h: [] };
     const box = right ? Math.min(e.box + 1, DAYS.length - 1) : 0;
     S.r[id] = { r: right ? "right" : "wrong", box, due: nextDue(box, now), n: e.n + 1, h: e.h.concat([[now, right ? 1 : 0]]).slice(-20), u: now };
@@ -107,7 +118,7 @@
     priority: { name: "Top priority", cards: () => D.cards.filter((c) => c.priority) },
   };
   const scopeOf = (k) => SCOPES[k] || { name: sectionOf(k).title, cards: () => inSection(k) };
-  window.FC = { queue, nextDue, rate, merge, repair, S }; // for the self-check (test.js)
+  window.FC = { queue, nextDue, rate, merge, repair, tries, addTry, S }; // for the self-check (test.js)
 
   // =====================================================================================================
   // 3. Screens. The address after # says which one, so Back works.
@@ -253,18 +264,22 @@
       h("button.rbtn.wrong", { type: "button", onclick: () => onRate(false) }, "Wrong"),
       h("button.rbtn.right", { type: "button", onclick: () => onRate(true) }, "Right"),
     ]);
-    const askBtn = h("button.btn.ask-btn", { type: "button", onclick: () => { side.classList.add("open"); side.scrollIntoView({ behavior: "smooth", block: "start" }); } }, "Ask Claude");
+    const askBtn = h("button.btn.ask-btn", { type: "button", onclick: () => { side.scrollIntoView({ behavior: "smooth", block: "start" }); } }, "Ask Claude");
     const foot = h("div.actions", null, h("div.actions-in"));
     function flip() {
+      chat.keepAnswer();
       flipped = true;
       rear.hidden = false;
       if (onFlip) onFlip();
       actions();
       chat.flipped(true);
+      // The answer opens under the question. After a long answer of mine that can be off the screen.
+      const top = rear.getBoundingClientRect().top;
+      if (top < 0 || top > window.innerHeight * 0.6) rear.scrollIntoView({ behavior: "smooth", block: "start" });
     }
     function actions() {
       foot.firstChild.textContent = "";
-      add(foot.firstChild, [askBtn, flipped ? rateRow : showBtn]);
+      add(foot.firstChild, flipped ? [askBtn, rateRow] : showBtn); // before that, the chat is right under the question
     }
 
     add(main, [
@@ -283,6 +298,7 @@
         blocks(c.answer),
         c.added && h("div.fix", null, blocks(c.added)),
       ]),
+      myAnswers(c),
       c.picture && h("section.card", null, [h("h2", null, "The picture"), c.picture.map(fig)]),
       terms.length > 0 && fold("Words on this card", h("dl", null, terms.map((t) => [rich("dt", D.meta.glossary[t][0]), rich("dd", D.meta.glossary[t][1])]))),
       fold("From first principles", (c.first || []).map((s, i) =>
@@ -300,8 +316,24 @@
       notes(c),
     ]);
     add(v, foot);
-    const chat = chatPanel(c, side, () => flipped, () => { const n = rear.querySelector(".notes"); n.replaceWith(notes(c)); });
+    const chat = chatPanel(c, side, () => flipped, () => rear.querySelector(".notes").replaceWith(notes(c)), () => rear.querySelector(".mine").replaceWith(myAnswers(c)));
     actions();
+  }
+
+  // My answers, newest first, next to the card's own. They are on the back so an old one never gives it away.
+  const marking = (x) => (x.r == null ? "not marked" : x.r ? "marked right" : "marked wrong");
+  function myAnswers(c) {
+    const box = h("section.card.mine", { hidden: !tries(c.id).length });
+    const one = (x) => h("div.try", null, [
+      h("p.over", null, [h("span.dot." + (x.r == null ? "none" : x.r ? "right" : "wrong")), when(x.t) + " · " + marking(x)]),
+      marked(x.text),
+      h("button.link", { type: "button", onclick: () => { if (confirm("Delete this answer?")) { setTries(c.id, tries(c.id).filter((i) => i.t !== x.t)); box.replaceWith(myAnswers(c)); } } }, "Delete"),
+    ]);
+    const [latest, ...older] = tries(c.id).slice().reverse();
+    return add(box, latest && [
+      h("h2", null, "My answer"), one(latest),
+      older.length > 0 && h("details.inner", null, [h("summary", null, "Earlier answers (" + older.length + ")"), older.map(one)]),
+    ]);
   }
 
   // My notes on a card: typed here, or saved from the chat.
@@ -336,6 +368,7 @@
     part(label("angle", "In practice"), t(c.angle));
     part("Real deals", (c.deals || []).map((d) => plain(d.name) + ": " + t(d.b) + " Source: " + d.src.map((x) => x.filter(Boolean).join(" ")).join("; ")).join("\n"));
     part("Follow-up", c.push && plain(c.push.q) + "\n" + t(c.push.a));
+    part("My answers so far, oldest first", tries(c.id).slice(-6).map((x) => "[" + when(x.t) + ", " + marking(x) + "]\n" + x.text).join("\n\n"));
     return out.join("\n\n");
   }
 
@@ -358,17 +391,23 @@
     ["Explain it more simply", "Explain this more simply, from a concrete example."],
     ["Same question, new numbers", "Ask me the same question with new numbers. Don't show the working or the answer until I've tried it."],
     ["Ask me why", "Ask me two follow-up \"why?\" questions about this card, one at a time. Wait for my answer to the first before asking the second."],
-    ["Check my answer", null],
+    ["Help me remember it", "Compare my answers with the card. What do I keep missing, and how can I remember it next time?"],
   ];
-  function chatPanel(c, side, isFlipped, onNote) {
+  function chatPanel(c, side, isFlipped, onNote, onTry) {
     const log = h("div.log", { "aria-live": "polite" });
     const hint = h("p.sub");
     const err = h("p.no", { role: "alert" });
-    const field = h("textarea.field", { rows: 3, placeholder: "Ask about this card", "aria-label": "Your question" });
-    const sendBtn = h("button.btn.pri", { type: "button", onclick: () => send(field.value) }, "Send");
-    let checking = false, busy = false;
+    // What is typed but not sent survives a trip to another app, such as a dictation keyboard.
+    const draft = load("draft", null);
+    const field = h("textarea.field.ask-field", { value: draft && draft.id === c.id ? draft.text : "", placeholder: "Type or dictate your answer, or ask a question", "aria-label": "Your answer or question", oninput: () => store("draft", { id: c.id, text: field.value }) });
+    const empty = () => { field.value = ""; store("draft", null); };
+    const checkBtn = h("button.btn.pri", { type: "button", onclick: check }, "Check my answer");
+    const sendBtn = h("button.btn", { type: "button", onclick: () => send(field.value, true) }, "Ask");
+    let busy = false;
     const msgs = () => (S.chat[c.id] || { msgs: [] }).msgs;
-    const keep = (list) => { S.chat[c.id] = { msgs: list.slice(-60), u: Date.now() }; save(); };
+    // An old chat can give the answer away, so it stays folded until the answer is showing.
+    let from = isFlipped() ? 0 : msgs().length;
+    const keep = (list) => { from = Math.max(0, Math.min(from, list.length) - Math.max(0, list.length - 60)); S.chat[c.id] = { msgs: list.slice(-60), u: Date.now() }; save(); };
     const bubble = (m) => h("div.msg." + m.role, null, [
       h("div", null, marked(m.text)),
       m.role === "assistant" && h("button.link", { type: "button", onclick: () => {
@@ -378,13 +417,28 @@
       } }, "Save to card"),
     ]);
     const latest = () => (log.scrollTop = log.scrollHeight);
-    const draw = () => { log.textContent = ""; add(log, msgs().map(bubble)); latest(); };
+    const draw = () => {
+      log.textContent = "";
+      add(log, [from > 0 && h("button.link", { type: "button", onclick: () => { from = 0; draw(); } }, "Show earlier chat"), msgs().slice(from).map(bubble)]);
+      latest();
+    };
 
-    async function send(text) {
+    // Saved first, so an answer is kept even with no signal.
+    function keepAnswer() {
+      const text = field.value.trim();
+      if (text) { addTry(c.id, text); empty(); onTry(); }
+    }
+    function check() {
+      const text = field.value.trim();
+      if (busy) return;
+      if (text) { addTry(c.id, text); store("draft", null); onTry(); send("My answer: " + text, true); }
+      else if (tries(c.id).length) send("Check my latest answer.");
+      else { toast("Type or dictate your answer first."); field.focus(); }
+    }
+    async function send(text, fromBox) {
       text = text.trim();
       if (!text || busy) return;
-      if (checking) text = "Check my answer. Tell me what was right, what was wrong and what was missing.\n\nMy answer: " + text;
-      busy = sendBtn.disabled = true;
+      busy = sendBtn.disabled = checkBtn.disabled = true;
       err.textContent = "";
       const ask = msgs().concat({ role: "user", text });
       draw();
@@ -417,34 +471,30 @@
         }
         if (!ended || !answer) throw new Error("The answer was cut off. Send it again.");
         keep(ask.concat({ role: "assistant", text: answer }));
-        field.value = "";
-        setChecking(false);
+        if (fromBox) empty();
         draw();
       } catch (e) {
         // Nothing half-finished is saved. The question stays in the box so it can be sent again.
         draw();
         err.textContent = (e instanceof TypeError ? "The chat can't connect right now." : e.message) + " The card and everything else still work. You can also use Copy for Claude.";
       }
-      busy = sendBtn.disabled = false;
+      busy = sendBtn.disabled = checkBtn.disabled = false;
     }
-    function setChecking(on) {
-      checking = on;
-      field.placeholder = on ? "Type or dictate what you'd say out loud" : "Ask about this card";
+    function flipped(f) {
+      hint.textContent = f ? "Claude can read all your answers to this card." : "Claude gives hints only until you show the answer.";
+      if (f) from = 0;
+      draw();
     }
-    function flipped(f) { hint.textContent = f ? "" : "Hints only until you show the answer."; }
 
     add(side, [
-      h("div.bar", null, [h("h2", null, "Ask Claude"), h("button.link", { type: "button", onclick: () => { if (msgs().length && confirm("Clear this card's chat?")) { keep([]); draw(); } } }, "Clear")]),
+      h("div.bar", null, [h("h2", null, "Answer or ask Claude"), h("button.link", { type: "button", onclick: () => { if (msgs().length && confirm("Clear this card's chat?")) { keep([]); draw(); } } }, "Clear")]),
       hint, log, err,
-      h("div.chips", null, SHORTCUTS.map(([name, text]) => h("button.chip", { type: "button", onclick: () => {
-        if (text) { setChecking(false); send(text); } else { setChecking(true); field.focus(); }
-      } }, name))),
       field,
-      h("div.btn-row", null, [sendBtn, h("button.btn", { type: "button", onclick: () => copy(cardText(c) + "\n\n## My question\n" + (field.value.trim() || "Help me understand this card."), "Copied. Paste it into the Claude app.") }, "Copy for Claude")]),
+      h("div.btn-row", null, [checkBtn, sendBtn]),
+      h("div.chips", null, [SHORTCUTS.map(([name, text]) => h("button.chip", { type: "button", onclick: () => send(text) }, name)), h("button.chip", { type: "button", onclick: () => copy(cardText(c) + "\n\n## My question\n" + (field.value.trim() || "Help me understand this card."), "Copied. Paste it into the Claude app.") }, "Copy for Claude")]),
     ]);
     flipped(isFlipped());
-    draw();
-    return { flipped };
+    return { flipped, keepAnswer };
   }
 
   // =====================================================================================================

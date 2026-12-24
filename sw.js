@@ -9,7 +9,7 @@
 // A changed VERSION makes the phone install this worker again, which refreshes the saved copies and
 // deletes the old ones, so there is never a need to clear caches by hand.
 
-const VERSION = '20261224-023554';
+const VERSION = '20261224-025042';
 // Other apps share this address, so only caches starting with 'fc-' are ever touched. The cards are saved
 // by app.js in a cache called 'fcdata', which this file must leave alone.
 const CACHE = 'fc-' + VERSION;

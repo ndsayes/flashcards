@@ -101,6 +101,8 @@ dt { font-weight: 600; margin-top: 10px; } dd { margin: 2px 0 0; color: var(--so
 .deal.say { background: color-mix(in srgb, var(--own) 12%, var(--panel)); border: 0; border-radius: 12px; padding: 12px 16px; margin-bottom: 6px; } .deal.say + .deal { border-top: 0; }
 .src, .pending { font-size: 14px; color: var(--muted); } .src a { display: inline-block; padding: 6px 0; }
 .push-q { font-weight: 600; } .inner summary { color: var(--accent); min-height: 44px; display: flex; align-items: center; cursor: pointer; list-style: none; }
+.ask-field { field-sizing: content; min-height: 118px; max-height: 45vh; }
+.mine .over { display: flex; align-items: center; gap: 8px; }
 .note { border-top: 1px solid var(--rule); padding: 8px 0 0; }
 /* Words underlined in the colour of their bar. */
 .k { text-decoration: underline; text-decoration-thickness: 3px; text-underline-offset: 3px; text-decoration-skip-ink: none; font-weight: 600; }
@@ -114,14 +116,13 @@ dt { font-weight: 600; margin-top: 10px; } dd { margin: 2px 0 0; color: var(--so
 .rbtn.wrong { color: var(--wrong); border-color: var(--wrong); } .rbtn.right { color: var(--right); border-color: var(--right); }
 
 /* chat: under the card on a phone, beside it on a wide screen */
-.side { display: none; scroll-margin-top: 12px; }
-.side.open { display: block; background: var(--panel); border: 1px solid var(--rule); border-radius: var(--radius); padding: 14px 18px; margin: 14px 0; }
+.side { scroll-margin-top: 12px; background: var(--panel); border: 1px solid var(--rule); border-radius: var(--radius); padding: 14px 18px; margin: 14px 0; }
 .msg { margin: 10px 0; } .msg.user { background: var(--panel2); border-radius: 14px; padding: 4px 14px; margin-left: 12%; }
 .msg p { margin: .5em 0; } .msg .link { font-size: 15px; }
 @media (min-width: 1000px) {
   .s-study, .s-card { max-width: 1180px; }
   .cols { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 28px; align-items: start; }
-  .side, .side.open { display: flex; flex-direction: column; position: sticky; top: 16px; max-height: calc(100vh - 110px); background: var(--panel); border: 1px solid var(--rule); border-radius: var(--radius); padding: 12px 18px; margin: 0; }
+  .side { display: flex; flex-direction: column; position: sticky; top: 16px; max-height: calc(100vh - 110px); background: var(--panel); border: 1px solid var(--rule); border-radius: var(--radius); padding: 12px 18px; margin: 0; }
   .side .log { overflow-y: auto; flex: 1 1 auto; } .side .chips { margin: 8px 0; }
   .ask-btn { display: none; }
   .actions-in { max-width: 1148px; padding-right: 408px; }

@@ -8,10 +8,11 @@ private repository.
 
 - **Cards** are read from `cards.json` in a private data repository, with a GitHub token entered once per
   device. A copy stays on the device for offline use.
-- **Progress** (ratings, notes, chats) is saved on the device at every tap, then synced to `progress.json` on
+- **Progress** (ratings, your answers, notes, chats) is saved on the device at every tap, then synced to `progress.json` on
   the data repository's `progress` branch. If two devices changed the same card, the newer record wins.
 - **Review:** a wrong card returns after 10 minutes. A right one returns after 1, 2, 4, then 7 days.
-- **Ask Claude** sends the open card and your question to a small relay, which holds the API key. The key is
+- **Your answers** go in the chat box. Each one is kept with its date and mark, and shown once the card is flipped.
+- **Ask Claude** sends the open card, your answers and your question to a small relay, which holds the API key. The key is
   never in this repository or in the app.
 
 ## Files

@@ -8,7 +8,7 @@ vm.runInNewContext(fs.readFileSync(path.join(__dirname, "app.js"), "utf8"), {
   window: win, document: el, navigator: {}, history: { replaceState() {} }, location: { hostname: "example.test", hash: "" }, console, setTimeout() {}, clearTimeout() {}, Date, Math, JSON, Object, Promise,
   localStorage: { getItem: (k) => (k in saved ? saved[k] : null), setItem: (k, v) => (saved[k] = v) }, caches: { open: () => Promise.reject(new Error("none")) },
 });
-const { queue, nextDue, rate, merge, repair, S } = win.FC;
+const { queue, nextDue, rate, merge, repair, tries, addTry, S } = win.FC;
 const at = (s) => new Date(s).getTime(), same = (a, b) => assert.strictEqual(new Date(a).toString(), new Date(b).toString());
 
 // Due dates: wrong comes back in ten minutes, right after 1, 2, 4 and 7 days, from 4 a.m.
@@ -36,5 +36,14 @@ const other = repair({ r: { x: { u: 4, k: "theirs" }, y: { u: 2, k: "theirs" }, 
 assert.strictEqual(merge(mine, other), true);
 assert.deepStrictEqual([mine.r.x.k, mine.r.y.k, mine.r.z.k, mine.notes.x.items[0], mine.set.model], ["mine", "theirs", "theirs", "theirs", "m"]);
 assert.strictEqual(merge(mine, other), false);
-assert.deepStrictEqual(JSON.parse(JSON.stringify(repair({ r: [], notes: 4 }))), { v: 1, r: {}, notes: {}, chat: {}, set: {} });
+assert.deepStrictEqual(JSON.parse(JSON.stringify(repair({ r: [], notes: 4 }))), { v: 1, r: {}, notes: {}, chat: {}, mine: {}, set: {} });
+
+// My answers: the same words sent again are one answer, marking a card marks the answer just given, and an old
+// answer that was never marked is left alone.
+addTry("m", "one"); addTry("m", "one"); rate("m", false); rate("m", true);
+addTry("m", "one"); addTry("m", "two"); rate("m", true);
+assert.strictEqual(tries("m").map((x) => x.text + ":" + x.r).join(), "one:0,one:undefined,two:1");
+S.mine.p = { items: [{ t: Date.now() - 864e5, text: "yesterday" }], u: 1 }; rate("p", true);
+assert.strictEqual(tries("p")[0].r, undefined);
+assert.strictEqual(merge(repair({ mine: { x: { u: 1, items: [] } } }), repair({ mine: { x: { u: 2, items: [{ t: 1, text: "a" }] } } })), true);
 console.log("All checks passed.");
