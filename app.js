@@ -9,8 +9,8 @@
   const LOCAL = /^(localhost|127\.0\.0\.1)$/.test(location.hostname); // previewing on the owner's computer
   const BUILD = document.documentElement.dataset.build;
 
-  // The chat relay's address ("" until it is set up). index.html's security policy must allow it too.
-  const RELAY = LOCAL ? "/relay" : "";
+  // The chat relay's address. index.html's security policy must allow it too.
+  const RELAY = LOCAL ? "/relay" : "https://cards-relay.cards-4k9t.workers.dev";
   const API = LOCAL ? "/gh" : "https://api.github.com";
   const MODELS = [["claude-sonnet-5-6", "Sonnet (faster, cheaper)"], ["claude-opus-5-6", "Opus (deeper)"]];
 
@@ -393,7 +393,6 @@
       latest();
       let answer = "";
       try {
-        if (!RELAY) throw new Error("The chat is not set up yet.");
         if (!LOCAL && !(conn && conn.pass)) throw new Error("Add the app password in Settings to use the chat.");
         const res = await fetch(RELAY, {
           method: "POST",
