@@ -118,7 +118,7 @@
     priority: { name: "Top priority", cards: () => D.cards.filter((c) => c.priority) },
   };
   const scopeOf = (k) => SCOPES[k] || { name: sectionOf(k).title, cards: () => inSection(k) };
-  window.FC = { queue, nextDue, rate, merge, repair, tries, addTry, S }; // for the self-check (test.js)
+  window.FC = { queue, nextDue, rate, merge, repair, tries, addTry, closed, nextStop, S }; // for the self-check (test.js)
 
   // =====================================================================================================
   // 3. Screens. The address after # says which one, so Back works.
@@ -142,6 +142,12 @@
   const back = (href, text) => h("a.back", { href }, "‹ " + text);
   const when = (ms) => new Date(ms).toLocaleString("en-CA", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
+  // Cross-fade to whatever draw() puts on the page. A browser without this feature just swaps.
+  function fade(draw) {
+    if (!document.startViewTransition) return draw();
+    document.startViewTransition(draw).ready.catch(() => {}); // a quick second tap cuts the first fade short
+  }
+
   let shown = ""; // the screen being shown, as a hash
   function route(keep) {
     const [, name, arg] = /^#\/([a-z]+)(?:\/(.+))?$/.exec(location.hash) || [null, "home", ""];
@@ -149,11 +155,14 @@
     const draw = { home, section, study, card: browse, settings }[name] || home;
     shown = location.hash || "#/home";
     store("route", shown);
-    const v = view();
-    v.textContent = "";
-    v.className = "view s-" + name;
-    draw(v, decodeURIComponent(arg || ""));
-    window.scrollTo(0, y);
+    const paint = () => {
+      const v = view();
+      v.textContent = "";
+      v.className = "view s-" + name;
+      draw(v, decodeURIComponent(arg || ""));
+      window.scrollTo(0, y);
+    };
+    if (keep) paint(); else fade(paint);
   }
 
   function progress(cards) {
@@ -376,8 +385,10 @@
   }
 
   // Claude's replies use **bold**, "- " lists and blank lines; draw just those.
-  function marked(text) {
-    const inline = (s) => s.split(/\*\*(.+?)\*\*/).map((x, i) => (i % 2 ? h("b", null, x) : x));
+  // While a reply is being written, each word gets its own element, so it can fade in.
+  function marked(text, writing) {
+    const words = (s) => (writing ? (s.match(/\S+\s*|\s+/g) || []).map((x) => h("span.w", null, x)) : s);
+    const inline = (s) => s.split(/\*\*(.+?)\*\*/).map((x, i) => (i % 2 ? h("b", null, words(x)) : words(x)));
     return String(text).split(/\n{2,}/).map((para) => {
       const lines = para.split("\n"), out = [];
       let list = null;
@@ -390,6 +401,29 @@
     });
   }
 
+  // Half a reply can end inside **bold**. Close it, so no stars show.
+  function closed(text) {
+    text = text.replace(/\*+$/, "");
+    return text.split("**").length % 2 ? text : text + "**";
+  }
+  // Make `el` match `next` but keep what is already there, so only new words are added and only they fade in.
+  function grow(el, next) {
+    Array.from(next.childNodes).forEach((b, i) => {
+      const a = el.childNodes[i];
+      if (!a) el.appendChild(b);
+      else if (a.nodeName !== b.nodeName) el.replaceChild(b, a);
+      else if (b.nodeType === 3) a.data = b.data;
+      else grow(a, b);
+    });
+  }
+  // Where to write up to next: a few whole words on, more when far behind. Smooths out text that arrives in bursts.
+  function nextStop(text, n, all) {
+    const ready = all ? text.length : text.search(/\s\S*$/) + 1;
+    if (ready <= n) return n;
+    const step = n + Math.ceil((ready - n) / 12), gap = text.slice(step, ready).search(/\s/);
+    return gap < 0 ? ready : step + gap + 1;
+  }
+
   const SHORTCUTS = [
     ["Explain it more simply", "Explain this more simply, from a concrete example."],
     ["Same question, new numbers", "Ask me the same question with new numbers. Don't show the working or the answer until I've tried it."],
@@ -397,7 +431,9 @@
     ["Help me remember it", "Help me remember this card next time. If I've answered it before, focus on what I keep missing."],
   ];
   function chatPanel(c, side, isFlipped, onNote, onTry) {
-    const log = h("div.log", { "aria-live": "polite" });
+    let held = false; // true once a finger or the wheel moves the chat, so it is never pulled away
+    const hold = () => (held = true);
+    const log = h("div.log", { "aria-live": "polite", onwheel: hold, onpointerdown: hold });
     const hint = h("p.sub");
     const err = h("p.no", { role: "alert" });
     // What is typed but not sent survives a trip to another app, such as a dictation keyboard.
@@ -406,24 +442,27 @@
     const empty = () => { field.value = ""; store("draft", null); };
     const checkBtn = h("button.btn.pri", { type: "button", onclick: check }, "Check my answer");
     const sendBtn = h("button.btn.pri", { type: "button", onclick: () => send(field.value, true) }, "Ask");
-    let busy = false;
+    let busy = false, pending = []; // pending: the question just sent and the reply being written
     const msgs = () => (S.chat[c.id] || { msgs: [] }).msgs;
     const cut = () => (S.chat[c.id] || {}).cut || 0;
     // An old chat can give the answer away, so it stays folded until the answer is showing.
     let from = isFlipped() ? cut() : msgs().length;
     const keep = (list, at) => { S.chat[c.id] = { msgs: list, cut: at, u: Date.now() }; save(); };
-    const bubble = (m) => h("div.msg." + m.role, null, [
-      h("div", null, marked(m.text)),
-      m.role === "assistant" && h("button.link", { type: "button", onclick: () => {
-        const old = (S.notes[c.id] || { items: [] }).items;
-        S.notes[c.id] = { items: old.concat({ t: Date.now(), text: m.text }), u: Date.now() };
-        save(); onNote(); toast("Saved to this card's notes.");
-      } }, "Save to card"),
-    ]);
-    const latest = () => (log.scrollTop = log.scrollHeight);
+    const saveLink = (m) => h("button.link", { type: "button", onclick: () => {
+      const old = (S.notes[c.id] || { items: [] }).items;
+      S.notes[c.id] = { items: old.concat({ t: Date.now(), text: m.text }), u: Date.now() };
+      save(); onNote(); toast("Saved to this card's notes.");
+    } }, "Save to card");
+    const bubble = (m) => h("div.msg." + m.role, null, [h("div", null, marked(m.text)), m.role === "assistant" && saveLink(m)]);
+    // Scroll to the start of the last message, so a long reply is read from its top.
+    const latest = () => { if (log.lastElementChild) log.scrollTop = log.lastElementChild.offsetTop - 14; };
+    const glide = () => {
+      const far = Math.min(log.lastElementChild.offsetTop - 14, log.scrollHeight - log.clientHeight) - log.scrollTop;
+      if (far > 0 && !held) log.scrollTop += Math.ceil(far * 0.2);
+    };
     const draw = () => {
       log.textContent = "";
-      add(log, [from > 0 && h("button.link", { type: "button", onclick: () => { from = 0; draw(); } }, "Show earlier chat"), msgs().slice(from).map(bubble)]);
+      add(log, [from > 0 && h("button.link", { type: "button", onclick: () => { from = 0; draw(); } }, "Show earlier chat"), msgs().slice(from).map(bubble), pending]);
       latest();
     };
 
@@ -445,11 +484,25 @@
       busy = sendBtn.disabled = checkBtn.disabled = true;
       err.textContent = "";
       const ask = msgs().concat({ role: "user", text, t: Date.now() });
-      draw();
-      const live = h("div", null, h("p.sub", null, "Thinking…"));
-      add(log, [bubble({ role: "user", text }), h("div.msg.assistant", null, live)]);
-      latest();
-      let answer = "";
+      // The box empties straight away. What was in it comes back if sending fails.
+      const typed = fromBox ? field.value : "";
+      if (typed) field.value = "";
+      if (matchMedia("(pointer: coarse)").matches) field.blur(); // put the phone's keyboard away
+      const live = h("div", null, h("p.sub.think", null, "Thinking…")), reply = h("div.msg.assistant", null, live), asked = bubble({ role: "user", text });
+      add(log, (pending = [asked, reply]));
+      held = false;
+      log.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      let answer = "", over = false;
+      const written = (async () => {
+        for (let n = 0; !over || n < answer.length; await new Promise((r) => setTimeout(r, 30))) {
+          const to = document.hidden ? answer.length : nextStop(answer, n, over);
+          if (to > n) {
+            if (!n) live.textContent = "";
+            grow(live, add(h("div"), marked(closed(answer.slice(0, (n = to))), true)));
+          }
+          glide();
+        }
+      })();
       try {
         if (!LOCAL && !(conn && conn.pass)) throw new Error("Add the app password in Settings to use the chat.");
         const res = await fetch(RELAY, {
@@ -469,17 +522,25 @@
           for (const l of lines) {
             const x = JSON.parse(l);
             if (x.error) throw new Error(x.error);
-            if (x.t) { answer += x.t; live.textContent = ""; add(live, marked(answer)); latest(); }
+            if (x.t) answer += x.t;
             if (x.end) ended = true;
           }
         }
         if (!ended || !answer) throw new Error("The answer was cut off. Send it again.");
-        keep(ask.concat({ role: "assistant", text: answer, t: Date.now() }), cut());
-        if (fromBox) empty();
-        draw();
+        const done = { role: "assistant", text: answer, t: Date.now() };
+        keep(ask.concat(done), cut());
+        pending = [];
+        const d = load("draft", null);
+        if (typed && d && d.id === c.id && d.text === typed) store("draft", null);
+        over = true;
+        await written;
+        add(reply, saveLink(done));
+        if (!held) log.scrollTo({ top: reply.offsetTop - 14, behavior: "smooth" });
       } catch (e) {
-        // Nothing half-finished is saved. The question stays in the box so it can be sent again.
-        draw();
+        // Nothing half-finished is saved. The question goes back in the box so it can be sent again.
+        over = true; answer = ""; pending = [];
+        asked.remove(); reply.remove();
+        if (typed && !field.value) field.value = typed;
         err.textContent = (e instanceof TypeError ? "The chat can't connect right now." : e.message) + " The card and everything else still work. You can also use Copy for Claude.";
       }
       busy = sendBtn.disabled = checkBtn.disabled = false;
@@ -491,7 +552,7 @@
     }
 
     add(side, [
-      h("div.bar", null, [h("h2", null, "Answer or ask Claude"), h("button.link", { type: "button", onclick: () => { if (msgs().length) keep(msgs(), msgs().length); from = msgs().length; draw(); } }, "New chat")]),
+      h("div.bar", null, [h("h2", null, "Answer or ask Claude"), h("button.link", { type: "button", onclick: () => log.animate({ opacity: 0 }, 180).finished.then(() => { if (msgs().length) keep(msgs(), msgs().length); from = msgs().length; draw(); }) }, "New chat")]),
       hint, log, err,
       field,
       h("div.btn-row", null, [sendBtn, checkBtn]),

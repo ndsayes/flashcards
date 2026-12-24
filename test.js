@@ -8,7 +8,7 @@ vm.runInNewContext(fs.readFileSync(path.join(__dirname, "app.js"), "utf8"), {
   window: win, document: el, navigator: {}, history: { replaceState() {} }, location: { hostname: "example.test", hash: "" }, console, setTimeout() {}, clearTimeout() {}, Date, Math, JSON, Object, Promise,
   localStorage: { getItem: (k) => (k in saved ? saved[k] : null), setItem: (k, v) => (saved[k] = v) }, caches: { open: () => Promise.reject(new Error("none")) },
 });
-const { queue, nextDue, rate, merge, repair, tries, addTry, S } = win.FC;
+const { queue, nextDue, rate, merge, repair, tries, addTry, closed, nextStop, S } = win.FC;
 const at = (s) => new Date(s).getTime(), same = (a, b) => assert.strictEqual(new Date(a).toString(), new Date(b).toString());
 
 // Due dates: wrong comes back in ten minutes, right after 1, 2, 4 and 7 days, from 4 a.m.
@@ -46,4 +46,10 @@ assert.strictEqual(tries("m").map((x) => x.text + ":" + x.r).join(), "one:0,one:
 S.mine.p = { items: [{ t: Date.now() - 864e5, text: "yesterday" }], u: 1 }; rate("p", true);
 assert.strictEqual(tries("p")[0].r, undefined);
 assert.strictEqual(merge(repair({ mine: { x: { u: 1, items: [] } } }), repair({ mine: { x: { u: 2, items: [{ t: 1, text: "a" }] } } })), true);
+
+// A reply being written: only whole words are shown, all of it at the end, and half-open bold never shows stars.
+assert.strictEqual(nextStop("one two thr", 0, false), 4);
+assert.strictEqual(nextStop("one two thr", 8, false), 8);
+assert.strictEqual(nextStop("one two thr", 8, true), 11);
+assert.deepStrictEqual(["a **b", "a **b**", "a **b*", "a **", "a"].map(closed), ["a **b**", "a **b**", "a **b**", "a ", "a"]);
 console.log("All checks passed.");
