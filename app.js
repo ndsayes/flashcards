@@ -587,6 +587,18 @@
           caches.delete("fcdata").finally(() => { location.hash = "#/home"; location.reload(); });
         } }, "Disconnect this device"),
       ]));
+      const pass = input("pass", { type: "password", placeholder: conn.pass ? "Saved. Type a new one to change it" : "Not added yet" });
+      add(v, h("section.card", null, [
+        h("h2", null, "Ask Claude"),
+        h("label", { for: "pass" }, "App password"), pass,
+        h("button.btn", { type: "button", onclick: () => {
+          if (!pass.value.trim()) return;
+          conn.pass = pass.value.trim();
+          store("conn", conn);
+          toast("App password saved on this device.");
+          route(true);
+        } }, "Save password"),
+      ]));
     } else {
       const owner = location.hostname.split(".")[0];
       const repo = input("repo", { value: LOCAL ? "local/data" : owner + "/flashcards-data" });
