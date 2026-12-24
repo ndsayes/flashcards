@@ -115,18 +115,10 @@ dt { font-weight: 600; margin-top: 10px; } dd { margin: 2px 0 0; color: var(--so
 .rbtn { appearance: none; min-height: 48px; border-radius: 999px; border: 1.5px solid; background: var(--panel); font-weight: 600; cursor: pointer; }
 .rbtn.wrong { color: var(--wrong); border-color: var(--wrong); } .rbtn.right { color: var(--right); border-color: var(--right); }
 
-/* chat: under the card on a phone, beside it on a wide screen */
+/* chat: under the question */
 .side { scroll-margin-top: 12px; background: var(--panel); border: 1px solid var(--rule); border-radius: var(--radius); padding: 14px 18px; margin: 14px 0; }
 .msg { margin: 10px 0; } .msg.user { background: var(--panel2); border-radius: 14px; padding: 4px 14px; margin-left: 12%; }
 .msg p { margin: .5em 0; } .msg .link { font-size: 15px; }
-@media (min-width: 1000px) {
-  .s-study, .s-card { max-width: 1180px; }
-  .cols { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 28px; align-items: start; }
-  .side { display: flex; flex-direction: column; position: sticky; top: 16px; max-height: calc(100vh - 110px); background: var(--panel); border: 1px solid var(--rule); border-radius: var(--radius); padding: 12px 18px; margin: 0; }
-  .side .log { overflow-y: auto; flex: 1 1 auto; } .side .chips { margin: 8px 0; }
-  .ask-btn { display: none; }
-  .actions-in { max-width: 1148px; padding-right: 408px; }
-}
 
 /* pictures */
 .fig { margin: 16px 0; } .fig:first-of-type { margin-top: 6px; }

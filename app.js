@@ -24,7 +24,7 @@
   // it last changed, so each part merges separately and the newer record of each card wins.
   //   r[id]     { r: "right" | "wrong", box, due, n, h: [[time, rating]], u }
   //   notes[id] { items: [{ t, text }], u }
-  //   chat[id]  { msgs: [{ role, text }], u }
+  //   chat[id]  { msgs: [{ role, text, t }], cut, u }   "New chat" moves cut to the end; nothing is deleted
   //   mine[id]  { items: [{ t, text, r }], u }   my own answers; r is 1 or 0 once marked right or wrong
   //   set       { model, u }
   const PARTS = ["r", "notes", "chat", "mine"];
@@ -257,7 +257,7 @@
   // =====================================================================================================
   function drawCard(v, c, flipped, onFlip, onRate) {
     const main = h("article.main"), side = h("aside.side");
-    add(v, h("div.cols", null, [main, side]));
+    add(v, main);
     const rear = h("div.back-side", { hidden: !flipped });
     const showBtn = h("button.btn.pri", { type: "button", onclick: flip }, "Show answer");
     const rateRow = h("div.rate", null, [
@@ -279,7 +279,7 @@
     }
     function actions() {
       foot.firstChild.textContent = "";
-      add(foot.firstChild, flipped ? [askBtn, rateRow] : showBtn); // before that, the chat is right under the question
+      add(foot.firstChild, flipped ? [askBtn, rateRow] : showBtn); // the back is long, so offer a way up to the box
     }
 
     add(main, [
@@ -287,6 +287,7 @@
       tags(c),
       c.context && h("section.context", null, [h("p.over", null, "From the earlier question"), blocks(c.context)]),
       h("div.question", null, c.q.map((x, i) => rich(i === c.q.length - 1 ? "h1" : "p", x))),
+      side,
       rear,
     ]);
     const fold = (title, body, open) => h("details.fold", { open }, [h("summary", null, title), h("div.fold-b", null, body)]);
@@ -391,7 +392,7 @@
     ["Explain it more simply", "Explain this more simply, from a concrete example."],
     ["Same question, new numbers", "Ask me the same question with new numbers. Don't show the working or the answer until I've tried it."],
     ["Ask me why", "Ask me two follow-up \"why?\" questions about this card, one at a time. Wait for my answer to the first before asking the second."],
-    ["Help me remember it", "Compare my answers with the card. What do I keep missing, and how can I remember it next time?"],
+    ["Help me remember it", "Help me remember this card next time. If I've answered it before, focus on what I keep missing."],
   ];
   function chatPanel(c, side, isFlipped, onNote, onTry) {
     const log = h("div.log", { "aria-live": "polite" });
@@ -402,12 +403,13 @@
     const field = h("textarea.field.ask-field", { value: draft && draft.id === c.id ? draft.text : "", placeholder: "Type or dictate your answer, or ask a question", "aria-label": "Your answer or question", oninput: () => store("draft", { id: c.id, text: field.value }) });
     const empty = () => { field.value = ""; store("draft", null); };
     const checkBtn = h("button.btn.pri", { type: "button", onclick: check }, "Check my answer");
-    const sendBtn = h("button.btn", { type: "button", onclick: () => send(field.value, true) }, "Ask");
+    const sendBtn = h("button.btn.pri", { type: "button", onclick: () => send(field.value, true) }, "Ask");
     let busy = false;
     const msgs = () => (S.chat[c.id] || { msgs: [] }).msgs;
+    const cut = () => (S.chat[c.id] || {}).cut || 0;
     // An old chat can give the answer away, so it stays folded until the answer is showing.
-    let from = isFlipped() ? 0 : msgs().length;
-    const keep = (list) => { from = Math.max(0, Math.min(from, list.length) - Math.max(0, list.length - 60)); S.chat[c.id] = { msgs: list.slice(-60), u: Date.now() }; save(); };
+    let from = isFlipped() ? cut() : msgs().length;
+    const keep = (list, at) => { S.chat[c.id] = { msgs: list, cut: at, u: Date.now() }; save(); };
     const bubble = (m) => h("div.msg." + m.role, null, [
       h("div", null, marked(m.text)),
       m.role === "assistant" && h("button.link", { type: "button", onclick: () => {
@@ -440,7 +442,7 @@
       if (!text || busy) return;
       busy = sendBtn.disabled = checkBtn.disabled = true;
       err.textContent = "";
-      const ask = msgs().concat({ role: "user", text });
+      const ask = msgs().concat({ role: "user", text, t: Date.now() });
       draw();
       const live = h("div", null, h("p.sub", null, "Thinking…"));
       add(log, [bubble({ role: "user", text }), h("div.msg.assistant", null, live)]);
@@ -451,7 +453,7 @@
         const res = await fetch(RELAY, {
           method: "POST",
           headers: { "Content-Type": "application/json", Authorization: "Bearer " + ((conn && conn.pass) || "local") },
-          body: JSON.stringify({ model: S.set.model || MODELS[0][0], flipped: isFlipped(), card: cardText(c), messages: ask.map((m) => ({ role: m.role, content: m.text })) }),
+          body: JSON.stringify({ model: S.set.model || MODELS[0][0], flipped: isFlipped(), card: cardText(c), messages: ask.slice(cut()).slice(-21).map((m) => ({ role: m.role, content: m.text })) }),
         });
         if (!res.ok) throw new Error((await res.text()).slice(0, 200) || "The chat answered with an error (" + res.status + ").");
         // One small JSON object per line: { t: text } as it is written, then { end } or { error }.
@@ -470,7 +472,7 @@
           }
         }
         if (!ended || !answer) throw new Error("The answer was cut off. Send it again.");
-        keep(ask.concat({ role: "assistant", text: answer }));
+        keep(ask.concat({ role: "assistant", text: answer, t: Date.now() }), cut());
         if (fromBox) empty();
         draw();
       } catch (e) {
@@ -482,15 +484,15 @@
     }
     function flipped(f) {
       hint.textContent = f ? "Claude can read all your answers to this card." : "Claude gives hints only until you show the answer.";
-      if (f) from = 0;
+      if (f) from = cut();
       draw();
     }
 
     add(side, [
-      h("div.bar", null, [h("h2", null, "Answer or ask Claude"), h("button.link", { type: "button", onclick: () => { if (msgs().length && confirm("Clear this card's chat?")) { keep([]); draw(); } } }, "Clear")]),
+      h("div.bar", null, [h("h2", null, "Answer or ask Claude"), h("button.link", { type: "button", onclick: () => { if (msgs().length) keep(msgs(), msgs().length); from = msgs().length; draw(); } }, "New chat")]),
       hint, log, err,
       field,
-      h("div.btn-row", null, [checkBtn, sendBtn]),
+      h("div.btn-row", null, [sendBtn, checkBtn]),
       h("div.chips", null, [SHORTCUTS.map(([name, text]) => h("button.chip", { type: "button", onclick: () => send(text) }, name)), h("button.chip", { type: "button", onclick: () => copy(cardText(c) + "\n\n## My question\n" + (field.value.trim() || "Help me understand this card."), "Copied. Paste it into the Claude app.") }, "Copy for Claude")]),
     ]);
     flipped(isFlipped());
