@@ -131,6 +131,7 @@ dt { font-weight: 600; margin-top: 10px; } dd { margin: 2px 0 0; color: var(--so
 .row-t { grid-column: 1 / -1; position: relative; height: 18px; margin-top: 4px; }
 .row-t .bar { position: absolute; top: 0; bottom: 0; background: var(--c, var(--other)); border-radius: 4px; display: block; }
 .row-t .zero { position: absolute; top: -3px; bottom: -3px; width: 1px; background: var(--muted); z-index: 1; }
+.row-t .mark { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--ink); z-index: 1; } .f-ranges .bar { border-radius: 9px; }
 .row.strong { border-top: 1px solid var(--rule); padding-top: 10px; } .row.strong .row-l { font-weight: 600; }
 .stacks { display: flex; gap: 14px; align-items: flex-end; }
 .stack { flex: 1; max-width: 190px; } .stack-top { text-align: center; font-weight: 600; margin-bottom: 4px; font-variant-numeric: tabular-nums; }

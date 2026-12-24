@@ -291,6 +291,11 @@
       rear,
     ]);
     const fold = (title, body, open) => h("details.fold", { open }, [h("summary", null, title), h("div.fold-b", null, body)]);
+    const deal = (d) => h("div.deal", { class: d.say ? "say" : "" }, [
+      d.say && h("p.over", null, "Say this one"),
+      rich("h3", d.name), blocks(d.b),
+      h("p.src", null, d.src.map(([t, url]) => (/^https:\/\//.test(url || "") ? h("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, t) : t)).flatMap((x, i) => (i ? [" · ", x] : [x]))),
+    ]);
     const terms = (c.terms || []).filter((t) => (D.meta.glossary || {})[t]);
     add(rear, [
       h("section.card.answer", null, [
@@ -306,11 +311,8 @@
         typeof s === "string" ? rich("p", s) : h("div.fstep", null, [s.t && h("h3", null, [h("span.n", null, i + 1), s.t]), blocks(s.b)]))),
       c.angle && fold(label("angle", "In practice"), blocks(c.angle)),
       (c.deals || c.dealsPending) && fold("Real deals", [
-        (c.deals || []).map((d) => h("div.deal", { class: d.say ? "say" : "" }, [
-          d.say && h("p.over", null, "Say this one"),
-          rich("h3", d.name), blocks(d.b),
-          h("p.src", null, d.src.map(([t, url]) => (/^https:\/\//.test(url || "") ? h("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, t) : t)).flatMap((x, i) => (i ? [" · ", x] : [x]))),
-        ])),
+        (c.deals || []).filter((d) => !d.more).map(deal),
+        (c.deals || []).some((d) => d.more) && h("details.inner", null, [h("summary", null, "More examples"), c.deals.filter((d) => d.more).map(deal)]),
         c.dealsPending && rich("p.pending", c.dealsPending),
       ]),
       c.push && fold("If they push", [rich("p.push-q", c.push.q), h("details.inner", null, [h("summary", null, "Show the answer"), blocks(c.push.a)])]),
@@ -357,7 +359,7 @@
   // The card as text, for the chat and for "Copy for Claude".
   function cardText(c) {
     const out = [];
-    const t = (list) => (list || []).map((b) => (typeof b === "string" ? plain(b) : b.h ? plain(b.h) : b.ul ? b.ul.map((x) => "- " + plain(x)).join("\n") : b.eq ? plain(b.eq) : "")).filter(Boolean).join("\n");
+    const t = (list) => (list || []).map((b) => (typeof b === "string" ? plain(b) : b.h ? plain(b.h) : b.ul ? b.ul.map((x) => "- " + plain(x)).join("\n") : b.eq ? plain(b.eq) : b.fig && b.fig.type === "ranges" ? b.fig.title + ": " + b.fig.items.map((x) => x[0] + " " + b.fig.pre + x[1] + " to " + b.fig.pre + x[2]).join("; ") : "")).filter(Boolean).join("\n");
     const part = (title, body) => body && out.push("## " + title + "\n" + body);
     part("Card", sectionOf(c.section).title + (c.n ? " " + c.n : "") + (c.page ? ", page " + c.page : ""));
     part("Facts from the earlier question", t(c.context));

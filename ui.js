@@ -90,17 +90,19 @@
   }
 
   // Horizontal bars on one shared scale. rows: { label, from, to, tone, text, strong }
-  function rows(list) {
-    const lo = Math.min(0, ...list.map((r) => Math.min(r.from, r.to)));
-    const hi = Math.max(0, ...list.map((r) => Math.max(r.from, r.to)));
+  // start: where the scale begins, if not at zero. mark: a value to draw a line at, across every row.
+  function rows(list, start, mark) {
+    const lo = start != null ? start : Math.min(0, ...list.map((r) => Math.min(r.from, r.to)));
+    const hi = Math.max(0, mark || 0, ...list.map((r) => Math.max(r.from, r.to)));
     const pc = (v) => ((v - lo) / (hi - lo || 1)) * 100;
     return h("div.rows", null, list.map((r) =>
       h("div.row", { class: r.strong ? "strong" : "" }, [
         rich("span.row-l", r.label),
         h("span.row-v", null, r.text),
         h("span.row-t", { "aria-hidden": "true" }, [
-          h("i.zero", { style: `left:${pc(0)}%` }),
+          start == null && h("i.zero", { style: `left:${pc(0)}%` }),
           r.from !== r.to && h("i.bar", { class: toneOf(r.tone).trim(), style: `left:${pc(Math.min(r.from, r.to))}%;width:${Math.max(0.6, pc(Math.max(r.from, r.to)) - pc(Math.min(r.from, r.to)))}%` }),
+          mark != null && h("i.mark", { style: `left:${pc(mark)}%` }),
         ]),
       ])));
   }
@@ -118,6 +120,9 @@
     },
     // Plain comparison. items: [label, amount, tone, text shown instead of the amount]
     bars: (f, u) => rows(f.items.map(([label, v, tone, text]) => ({ label, tone, from: 0, to: v, text: text || money(v, u) }))),
+
+    // Low to high on one scale. items: [label, low, high, tone, text shown instead]; f.from starts the scale, f.mark draws a line.
+    ranges: (f, u) => rows(f.items.map(([label, lo, hi, tone, text]) => ({ label, tone, from: lo, to: hi, text: text || money(lo, u) + " to " + money(hi, u) })), f.from, f.mark),
 
     // Piles side by side, all on one scale. cols: { label, sub, segs: [[label, amount, tone]] }, first at the bottom.
     stacks(f, u) {
