@@ -26,6 +26,9 @@ the choices that are particular to flashcards.
 - **The answer box sits directly under the question** on every screen size. Its two buttons are inside it: a small
   Check my answer on the left, and a round send arrow on the right that turns blue once there is something to send.
   It empties when sent.
+- **Search sits at the top of the first screen** and works as you type, on the same screen, so the keyboard stays up.
+  Cards with the words in the question come first, then in the answer, then anywhere else on the card.
+- **Going back returns to where you were** in a list. Opening a section from the list starts at its top.
 - **The chat scrolls inside its own area**, and replies fade in word by word. The page moves up when you send, so
   the reply never hides behind the bar.
 - **Show answer, and the two marks, sit on top of the bottom bar** as one block, always within reach of a thumb.

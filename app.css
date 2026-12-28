@@ -70,6 +70,7 @@ body:has(.actions) { --act-h: 64px; }
 .chip[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .field { width: 100%; padding: 11px 14px; border: 1px solid transparent; border-radius: 11px; background: var(--panel2); margin: 6px 0 10px; resize: vertical; }
 .field::placeholder { color: var(--muted); opacity: 1; }
+.find { display: block; -webkit-appearance: none; appearance: none; margin: 0 0 16px; } .find::-webkit-search-cancel-button { display: none; } /* there is a Clear link */
 label { display: block; font-size: 14px; font-weight: 600; color: var(--muted); margin-top: 12px; }
 
 /* lists */

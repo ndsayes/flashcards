@@ -3,12 +3,12 @@
 const fs = require("fs"), path = require("path"), assert = require("assert"), vm = require("vm");
 const saved = {};
 const el = new Proxy(function () {}, { get: (t, k) => (k === Symbol.toPrimitive ? () => "" : k === "dataset" || k === "style" ? {} : el), set: () => true, apply: () => el });
-const win = { UI: { h: () => el, add: () => el }, addEventListener() {}, scrollTo() {} };
+const win = { UI: { h: () => el, add: () => el, plain: (s) => s.replace(/<[^>]+>/g, "") }, addEventListener() {}, scrollTo() {} };
 vm.runInNewContext(fs.readFileSync(path.join(__dirname, "app.js"), "utf8"), {
   window: win, document: el, navigator: {}, history: { replaceState() {} }, location: { hostname: "example.test", hash: "" }, console, setTimeout() {}, clearTimeout() {}, Date, Math, JSON, Object, Promise,
   localStorage: { getItem: (k) => (k in saved ? saved[k] : null), setItem: (k, v) => (saved[k] = v) }, caches: { open: () => Promise.reject(new Error("none")) },
 });
-const { queue, nextDue, rate, merge, repair, tries, addTry, earlier, closed, nextStop, S } = win.FC;
+const { queue, nextDue, rate, merge, repair, tries, addTry, earlier, closed, nextStop, find, setCards, S } = win.FC;
 const at = (s) => new Date(s).getTime(), same = (a, b) => assert.strictEqual(new Date(a).toString(), new Date(b).toString());
 
 // Due dates: wrong comes back in ten minutes, right after 1, 2, 4 and 7 days, from 4 a.m.
@@ -53,6 +53,24 @@ addTry("e", "one"); assert.strictEqual(before("e", chat("one")), "");
 assert.strictEqual(before("e", []), "one"); // saved but not sent, or a new chat
 addTry("e", "two"); assert.strictEqual(before("e", chat("one", "two")), "one");
 rate("e", true); addTry("e", "two"); assert.strictEqual(before("e", chat("two")), "one,two"); // really the same words again
+
+// Search: both names of a term find the same cards, question first, then answer, then the rest of the card.
+const card = (id, q, answer, more) => Object.assign({ id, section: "s", kind: "drill", q: [q], answer: [answer] }, more);
+setCards({ meta: { sections: [], glossary: { fcf: ["Free cash flow (FCF)", ""], ev: ["Enterprise value (EV or TEV)", ""], wd: ["Write-down", ""], two: ["Tax asset (XA) and liability (TL)", ""] } }, cards: [
+  card("a", "What is revenue?", "Every sale.", { terms: ["fcf"] }), card("b", "Why?", "Because of <b>FCF</b>."), card("c", "Define free cash flow.", "Cash left."),
+  card("d", "Use TEV / EBITDA?", "It's a write-down."), card("e", "Flow of tax-free cash?", "TL."),
+] });
+const ids = (q) => find(q).map((l) => l.map((c) => c.id).join()).join("|");
+assert.strictEqual(ids("free cash flow"), "c|b|a");
+assert.strictEqual(ids("FCF"), "c|b|a");
+assert.strictEqual(ids("free cash fl"), "c||a"); // still typing
+assert.strictEqual(ids("ev"), "d||"); // not revEnue, not EVery
+assert.strictEqual(ids("tev/ebitda"), "d||"); assert.strictEqual(ids("EV / EBITDA"), "d||");
+assert.strictEqual(ids("its a write down"), "|d|");
+assert.strictEqual(ids("WD"), "|d|"); assert.strictEqual(ids("question"), "||"); // initials; and headings are not card text
+assert.strictEqual(ids("cash tax"), "e||"); // all the words, any order
+assert.strictEqual(ids("xa"), "||"); // two terms in one entry are not two names for one thing
+for (const none of ["", "--", "zebra", "[(", "$1 \\"]) assert.strictEqual(ids(none), "||");
 
 // A reply being written: only whole words are shown, all of it at the end, and half-open bold never shows stars.
 assert.strictEqual(nextStop("one two thr", 0, false), 4);

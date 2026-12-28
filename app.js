@@ -60,10 +60,10 @@
   // 2. The cards, and when each one comes back.
   // =====================================================================================================
   let D = { meta: { title: "Flashcards", sections: [], labels: {}, glossary: {} }, cards: [] };
-  let byId = {};
+  let byId = {}, texts = {}; // texts: what a search looks through, made the first time it is needed
   function setCards(data) {
     D = data;
-    byId = {};
+    byId = {}; texts = {};
     D.cards.forEach((c) => (byId[c.id] = c));
   }
   const inSection = (code) => D.cards.filter((c) => c.section === code);
@@ -120,8 +120,36 @@
     due: { name: "Due today", cards: () => D.cards.filter((c) => rec(c.id)) },
     priority: { name: "Top priority", cards: () => D.cards.filter((c) => c.priority) },
   };
+  // Search. Small differences in writing don't matter: capitals, hyphens, apostrophes, "P / E" or "P/E".
+  const norm = (s) => s.toLowerCase().replace(/['’‘\u2060]/g, "").replace(/[-‐-―]/g, " ").replace(/\s*\/\s*/g, "/").replace(/\s+/g, " ").trim();
+  const textsOf = (c) => texts[c.id] || (texts[c.id] = [
+    textOf([].concat(c.context || [], c.q)), textOf([].concat(c.correction || [], c.answer, c.added || [])),
+    cardText(c).replace(/^## .*/gm, "") + "\n" + (c.terms || []).map((t) => (D.meta.glossary[t] || [""])[0]).join("\n"),
+  ].map(norm));
+  // Cards about `q` in three lists: it is in the question, in the answer, or elsewhere on the card.
+  function find(q) {
+    q = norm(q);
+    if (!q) return [[], [], []];
+    const re = (s, end) => new RegExp("(^|[^a-z0-9])" + s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + end);
+    // The glossary writes a term as "Free cash flow (FCF)" or "Prospectus, or S-1": two names, and either finds both.
+    // Its key counts as a name too when it is the term's initials, as in sbc: "Stock-based compensation".
+    const ways = [q];
+    Object.entries(D.meta.glossary || {}).filter(([, g]) => !/\)./.test(g[0])).forEach(([key, g]) => {
+      const same = g[0].split(/ \(|\)|,? or /).filter(Boolean).map(norm);
+      if (key.length > 1 && key === same[0].split(" ").map((w) => w[0]).join("") && !same.includes(key)) same.push(key);
+      same.forEach((a) => { const at = re(a, "(?![a-z0-9])"); if (at.test(q)) same.forEach((b) => b !== a && ways.push(q.replace(at, "$1" + b))); });
+    });
+    const any = (list) => (t) => list.some((r) => r.test(t)), all = (list) => (t) => list.every((r) => r.test(t));
+    // The exact words, or failing that words that begin this way (still typing), or failing that all of them in any order.
+    for (const hit of [any(ways.map((w) => re(w, "s?(?![a-z0-9])"))), any(ways.map((w) => re(w, ""))), all(q.split(" ").map((w) => re(w, "")))]) {
+      const out = [[], [], []];
+      D.cards.forEach((c) => { const i = textsOf(c).findIndex(hit); if (i >= 0) out[i].push(c); });
+      if (out.some((x) => x.length)) return out;
+    }
+    return [[], [], []];
+  }
   const scopeOf = (k) => SCOPES[k] || { name: sectionOf(k).title, cards: () => inSection(k) };
-  window.FC = { queue, nextDue, rate, merge, repair, tries, addTry, earlier, closed, nextStop, S }; // for the self-check (test.js)
+  window.FC = { queue, nextDue, rate, merge, repair, tries, addTry, earlier, closed, nextStop, find, setCards, S }; // for the self-check (test.js)
 
   // =====================================================================================================
   // 3. Screens. The address after # says which one, so Back works.
@@ -152,9 +180,11 @@
   }
 
   let shown = ""; // the screen being shown, as a hash
+  const places = load("places", {}); // how far down each list was when it was left, so going back returns there
   function route(keep) {
     const [, name, arg] = /^#\/([a-z]+)(?:\/(.+))?$/.exec(location.hash) || [null, "home", ""];
-    const y = keep ? window.scrollY : 0;
+    if (/^#\/(home|section)/.test(shown)) { places[shown] = window.scrollY; store("places", places); }
+    const y = keep ? window.scrollY : (shown && places[location.hash]) || 0;
     const draw = { home, section, study, card: browse, settings }[name] || home;
     shown = location.hash || "#/home";
     store("route", shown);
@@ -179,8 +209,7 @@
       [["right", c.right], ["wrong", c.wrong], ["none", left]].map(([k, n]) => n > 0 && h("i." + k, { style: "flex:" + n })));
   }
 
-  function home(v) {
-    const now = Date.now();
+  function home(v, q) {
     add(v, h("header.top", null, h("h1", null, D.meta.title)));
     if (!D.cards.length) {
       add(v, h("section.card", null, [
@@ -190,23 +219,59 @@
       ]));
       return;
     }
+    const body = h("div");
+    const box = h("input.field.find", {
+      type: "search", value: q, placeholder: "Search all cards", "aria-label": "Search all cards", enterkeyhint: "search", autocomplete: "off", autocapitalize: "off", spellcheck: "false",
+      onkeydown: (e) => { if (e.key === "Enter") box.blur(); }, // puts the phone's keyboard away
+      oninput: () => {
+        fill();
+        places["#/home"] = 0; // Clear goes back to the top
+        shown = "#/home" + (searching() ? "/" + encodeURIComponent(box.value.trim()) : "");
+        store("route", shown);
+        history.replaceState(null, "", shown); // no new screen, so the keyboard stays up
+      },
+    });
+    const searching = () => box.value.trim().length > 1;
+    const fill = () => { body.textContent = ""; add(body, searching() ? results(box.value.trim()) : sections()); };
+    add(v, [box, body]);
+    fill();
+  }
+  function results(q) {
+    const found = find(q), n = found.flat().length, to = "/" + encodeURIComponent(q);
+    return [
+      h("div.bar", null, [h("p.sub", { role: "status" }, n ? plural(n, "card") : "No cards found"), h("a.link", { href: "#/home" }, "Clear")]),
+      n ? h("a.btn.pri.wide", { href: "#/card/" + found.flat()[0].id + to }, n > 1 ? `Study all ${n} cards` : "Study this card")
+        : h("p", null, "Try fewer words, or another name for it."),
+      ["In the question", "In the answer", "Elsewhere on the card"].map((title, i) => found[i].length > 0 && [
+        h("h2.list-title", null, title), h("ul.list", null, found[i].map((c) => cardRow(c, to, sectionOf(c.section).title + (c.n ? " " + c.n : "")))),
+      ]),
+    ];
+  }
+  const cardRow = (c, to, where) => h("li", null, h("a.item.q", { href: "#/card/" + c.id + to }, [
+    h("span.dot." + (rec(c.id) ? rec(c.id).r : "none"), { role: "img", "aria-label": rec(c.id) ? rec(c.id).r : "not tried" }),
+    h("span.item-t", null, plain(c.q[0])),
+    h("span.item-s", null, [where ? where + " · " : "", c.kind, c.priority ? " · top priority" : ""]),
+  ]));
+  function sections() {
+    const now = Date.now();
     const due = queue(SCOPES.due.cards(), now).length;
     const pr = SCOPES.priority.cards(), prLeft = queue(pr, now).length;
-    add(v, [
+    return [
       due > 0 && h("a.continue", { href: "#/study/due" }, [h("b", null, "Review " + plural(due, "due card")), h("span", null, "From sections you have started")]),
       pr.length > 0 && h("a.card.link-card", { href: "#/study/priority" }, [h("p.over", null, "Top priority"), h("p.big-line", null, prLeft ? [h("b", null, prLeft), ` of ${pr.length} to do now`] : "All done for now")]),
       h("h2.list-title", null, "Sections"),
       h("ul.list", null, D.meta.sections.filter((s) => inSection(s.code).length).map((s) => {
         const cards = inSection(s.code), started = cards.filter((c) => rec(c.id));
         const d = queue(started, now).length;
-        return h("li", null, h("a.item", { href: "#/section/" + s.code }, [
+        // Opening a section starts at its top. Only going back returns to the old place.
+        return h("li", null, h("a.item", { href: "#/section/" + s.code, onclick: () => { delete places["#/section/" + s.code]; } }, [
           h("span.item-t", null, s.title),
           h("span.item-s", null, started.length ? `${started.length} of ${cards.length} tried` + (d ? ` · ${d} due` : "") : plural(cards.length, "card")),
           progress(cards),
         ]));
       })),
       h("p.foot", null, plural(D.cards.length, "card") + " · version " + BUILD),
-    ]);
+    ];
   }
 
   function tags(c) {
@@ -224,11 +289,7 @@
       progress(cards),
       left ? h("a.btn.pri.wide", { href: "#/study/" + code }, "Study " + plural(left, "card"))
         : h("p.sub", null, "Nothing due here right now. Next one: " + when(Math.min(...cards.map((c) => rec(c.id).due)))),
-      h("ul.list", null, cards.map((c) => h("li", null, h("a.item.q", { href: "#/card/" + c.id }, [
-        h("span.dot." + (rec(c.id) ? rec(c.id).r : "none"), { role: "img", "aria-label": rec(c.id) ? rec(c.id).r : "not tried" }),
-        h("span.item-t", null, plain(c.q[0])),
-        h("span.item-s", null, [c.n ? c.n + " · " : "", c.kind, c.priority ? " · top priority" : ""]),
-      ])))),
+      h("ul.list", null, cards.map((c) => cardRow(c, "", c.n))),
     ]);
   }
 
@@ -271,13 +332,14 @@
     return h("div.burst", { role: "status" }, [title, dial, text, h("a.btn", { href: "#/home" }, "Back to sections")]);
   }
 
-  function browse(v, id) {
-    const c = byId[id];
+  // One card, among the others in its section or, as card/<id>/<search>, among the cards that search found.
+  function browse(v, arg) {
+    const [, id, q] = /^([^/]*)\/?(.*)$/.exec(arg), c = byId[id], to = q && "/" + encodeURIComponent(q);
     if (!c) { add(v, [back("#/home", "Sections"), h("p", null, "That card is not on this device.")]); return; }
-    const list = inSection(c.section), i = list.indexOf(c);
-    const link = (x, t) => (x ? h("a", { href: "#/card/" + x.id }, t) : h("span"));
-    add(v, h("div.bar", null, [back("#/section/" + c.section, sectionOf(c.section).title), h("span.step", null, [link(list[i - 1], "‹ Previous"), link(list[i + 1], "Next ›")])]));
-    drawCard(v, c, false, null, (right) => { rate(c.id, right); toast(right ? "Marked right." : "Marked wrong. It comes back soon."); if (list[i + 1]) go("#/card/" + list[i + 1].id); else go("#/section/" + c.section); });
+    const list = q ? find(q).flat() : inSection(c.section), i = list.indexOf(c), up = q ? "#/home" + to : "#/section/" + c.section;
+    const link = (x, t) => (x ? h("a", { href: "#/card/" + x.id + to }, t) : h("span"));
+    add(v, h("div.bar", null, [back(up, q ? "Search" : sectionOf(c.section).title), h("span.step", null, [link(list[i - 1], "‹ Previous"), link(list[i + 1], "Next ›")])]));
+    drawCard(v, c, false, null, (right) => { rate(c.id, right); toast(right ? "Marked right." : "Marked wrong. It comes back soon."); go(list[i + 1] ? "#/card/" + list[i + 1].id + to : up); });
   }
 
   // =====================================================================================================
@@ -386,10 +448,11 @@
   // =====================================================================================================
   // 5. Chat about one card. The relay (a small script with the API key) passes it to Claude.
   // =====================================================================================================
-  // The card as text, for the chat (`sent` is what the chat holds) and for "Copy for Claude".
+  const textOf = (list) => (list || []).map((b) => (typeof b === "string" ? plain(b) : b.h ? plain(b.h) : b.ul ? b.ul.map((x) => "- " + plain(x)).join("\n") : b.eq ? plain(b.eq) : b.fig && b.fig.type === "ranges" ? b.fig.title + ": " + b.fig.items.map((x) => x[0] + " " + b.fig.pre + x[1] + " to " + b.fig.pre + x[2]).join("; ") : "")).filter(Boolean).join("\n");
+  // The card as text, for the chat (`sent` is what the chat holds), for "Copy for Claude", and for search (no `sent`:
+  // my own answers are left out).
   function cardText(c, sent) {
-    const out = [];
-    const t = (list) => (list || []).map((b) => (typeof b === "string" ? plain(b) : b.h ? plain(b.h) : b.ul ? b.ul.map((x) => "- " + plain(x)).join("\n") : b.eq ? plain(b.eq) : b.fig && b.fig.type === "ranges" ? b.fig.title + ": " + b.fig.items.map((x) => x[0] + " " + b.fig.pre + x[1] + " to " + b.fig.pre + x[2]).join("; ") : "")).filter(Boolean).join("\n");
+    const out = [], t = textOf;
     const part = (title, body) => body && out.push("## " + title + "\n" + body);
     part("Card", sectionOf(c.section).title + (c.n ? " " + c.n : "") + (c.page ? ", page " + c.page : ""));
     part("Facts from the earlier question", t(c.context));
@@ -401,7 +464,7 @@
     part(label("angle", "In practice"), t(c.angle));
     part("Real deals", (c.deals || []).map((d) => plain(d.name) + ": " + t(d.b) + " Source: " + d.src.map((x) => x.filter(Boolean).join(" ")).join("; ")).join("\n"));
     part("Follow-up", c.push && plain(c.push.q) + "\n" + t(c.push.a));
-    part("My answers so far, oldest first", earlier(c.id, sent).slice(-6).map((x) => "[" + when(x.t) + ", " + marking(x) + "]\n" + x.text).join("\n\n"));
+    part("My answers so far, oldest first", sent && earlier(c.id, sent).slice(-6).map((x) => "[" + when(x.t) + ", " + marking(x) + "]\n" + x.text).join("\n\n"));
     return out.join("\n\n");
   }
 
@@ -687,7 +750,7 @@
     sync.busy = false;
     showStatus();
     // Refresh lists only. An open card or a half-typed setting is never pulled out from under a thumb.
-    if ((redraw || !D.cards.length) && /^#\/(home|section)/.test(shown)) route(true);
+    if ((redraw || !D.cards.length) && /^#\/(home|section)/.test(shown) && !document.querySelector(".find:focus")) route(true);
     if (sync.again) { sync.again = false; scheduleSync(); }
   }
 
@@ -786,6 +849,7 @@
     let data = await savedCards();
     if (!conn && LOCAL) data = await fetch("/dev/cards.json").then((r) => (r.ok ? r.json() : data), () => data);
     if (data) setCards(data);
+    history.scrollRestoration = "manual"; // route() does it
     window.addEventListener("hashchange", () => route());
     if (!location.hash) history.replaceState(null, "", load("route", "#/home"));
     route();
