@@ -155,9 +155,12 @@
     const draw = { home, section, study, card: browse, settings }[name] || home;
     shown = location.hash || "#/home";
     store("route", shown);
+    const tab = name === "settings" || (name === "study" && SCOPES[arg]) ? arg || name : "home";
     const paint = () => {
       const v = view();
       v.textContent = "";
+      document.querySelector(".tabbar").hidden = !D.cards.length; // nothing to move between until the cards arrive
+      document.querySelectorAll(".tab").forEach((t) => { if (t.dataset.tab === tab) t.setAttribute("aria-current", "page"); else t.removeAttribute("aria-current"); });
       v.className = "view s-" + name;
       draw(v, decodeURIComponent(arg || ""));
       window.scrollTo(0, y);
@@ -175,7 +178,7 @@
 
   function home(v) {
     const now = Date.now();
-    add(v, h("header.top", null, [h("h1", null, D.meta.title), h("a.gear", { href: "#/settings" }, "Settings")]));
+    add(v, h("header.top", null, h("h1", null, D.meta.title)));
     if (!D.cards.length) {
       add(v, h("section.card", null, [
         h("h2", null, conn ? "Getting your cards" : "Connect this device"),
@@ -188,7 +191,7 @@
     const pr = SCOPES.priority.cards(), prLeft = queue(pr, now).length;
     add(v, [
       due > 0 && h("a.continue", { href: "#/study/due" }, [h("b", null, "Review " + plural(due, "due card")), h("span", null, "From sections you have started")]),
-      pr.length > 0 && h("a.continue.alt", { href: "#/study/priority" }, [h("b", null, "Top priority"), h("span", null, prLeft ? `${prLeft} of ${pr.length} to do now` : "All done for now")]),
+      pr.length > 0 && h("a.card.link-card", { href: "#/study/priority" }, [h("p.over", null, "Top priority"), h("p.big-line", null, prLeft ? [h("b", null, prLeft), ` of ${pr.length} to do now`] : "All done for now")]),
       h("h2.list-title", null, "Sections"),
       h("ul.list", null, D.meta.sections.filter((s) => inSection(s.code).length).map((s) => {
         const cards = inSection(s.code), started = cards.filter((c) => rec(c.id));
@@ -230,7 +233,8 @@
   // mid-card reopens the same one.
   function study(v, key) {
     const scope = scopeOf(key), q = queue(scope.cards(), Date.now());
-    const up = SCOPES[key] ? ["#/home", "Sections"] : ["#/section/" + key, scope.name];
+    const up = ["#/section/" + key, scope.name], celebrate = justRated;
+    justRated = false;
     let at = load("at", {});
     let c = at.key === key && at.id && q.some((x) => x.id === at.id) ? byId[at.id] : null;
     if (!c) {
@@ -239,16 +243,29 @@
       at = { key, id: c && c.id, last: at.last, flipped: false };
       store("at", at);
     }
+    // Due today and Top priority are tabs, so they have a title instead of a way back.
+    const left = h("span.sub", null, c ? plural(q.length, "card") + " to go" : "");
+    add(v, SCOPES[key] ? h("header.top.bar", null, [h("h1", null, scope.name), left]) : h("div.bar", null, [back(...up), left]));
     if (!c) {
-      add(v, [back(...up), h("section.card.done", null, [h("h2", null, "Done for now"), h("p", null, "Wrong ones come back in ten minutes, right ones after a day, then two, four and seven."), h("a.btn.pri.wide", { href: "#/home" }, "Back to sections")])]);
+      const said = () => [h("h2", null, "Done for now"), h("p", null, "Wrong ones come back in ten minutes, right ones after a day, then two, four and seven.")];
+      add(v, h("section.card", null, [said(), h("a.btn.pri.wide", { href: "#/home" }, "Back to sections")]));
+      if (celebrate) add(v, burst(said()));
       return;
     }
-    add(v, h("div.bar", null, [back(...up), h("span.sub", null, plural(q.length, "card") + " to go")]));
     drawCard(v, c, at.flipped, () => { at.flipped = true; store("at", at); }, (right) => {
       rate(c.id, right);
       store("at", { key, last: c.id });
+      justRated = true;
       route();
     });
+  }
+  // Shown over the "Done for now" card when the last card of a set has just been marked, not on later visits.
+  let justRated = false;
+  function burst([title, text]) {
+    const dial = h("div.burst-dial", { "aria-hidden": "true" });
+    dial.innerHTML = '<svg viewBox="0 0 200 200"><circle class="track" cx="100" cy="100" r="92"/><circle class="ring" pathLength="1" cx="100" cy="100" r="92"/><path class="tick" pathLength="1" d="M64 104l25 25 48-54"/></svg><i></i><i></i><i></i>';
+    for (let i = 0; i < 18; i++) add(dial, h("b", { style: `--a:${i * 20}deg;--d:${110 + (i % 3) * 38}px;--w:${i % 2 ? 1 : 0.6}` }));
+    return h("div.burst", { role: "status" }, [title, dial, text, h("a.btn", { href: "#/home" }, "Back to sections")]);
   }
 
   function browse(v, id) {
@@ -292,10 +309,12 @@
     }
 
     add(main, [
-      h("p.over", null, [sectionOf(c.section).title, c.n ? " " + c.n : ""]),
-      tags(c),
-      c.context && h("section.context", null, [h("p.over", null, "From the earlier question"), blocks(c.context)]),
-      h("div.question", null, c.q.map((x, i) => rich(i === c.q.length - 1 ? "h1" : "p", x))),
+      h("section.card.flash", null, [
+        h("p.over", null, [sectionOf(c.section).title, c.n ? " " + c.n : ""]),
+        tags(c),
+        c.context && h("section.context", null, [h("p.over", null, "From the earlier question"), blocks(c.context)]),
+        h("div.question", null, c.q.map((x, i) => rich(i === c.q.length - 1 ? "h1" : "p", x))),
+      ]),
       side,
       rear,
     ]);
@@ -491,7 +510,9 @@
       const live = h("div", null, h("p.sub.think", null, "Thinking…")), reply = h("div.msg.assistant", null, live), asked = bubble({ role: "user", text });
       add(log, (pending = [asked, reply]));
       held = false;
-      log.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      // Make room now for a reply of full height, so its end never hides behind the buttons at the bottom.
+      const hidden = log.getBoundingClientRect().top + Math.min(innerHeight * 0.42, 440) - document.querySelector(".actions").getBoundingClientRect().top;
+      if (hidden > 0) window.scrollBy({ top: hidden, behavior: "smooth" });
       let answer = "", over = false;
       const written = (async () => {
         for (let n = 0; !over || n < answer.length; await new Promise((r) => setTimeout(r, 30))) {
@@ -684,7 +705,7 @@
   const input = (id, props) => h("input.field", Object.assign({ id, autocomplete: "off", autocapitalize: "off", spellcheck: "false" }, props));
 
   function settings(v) {
-    add(v, [back("#/home", "Sections"), h("h1", null, "Settings")]);
+    add(v, h("header.top", null, [!D.cards.length && back("#/home", "Sections"), h("h1", null, "Settings")]));
     const msg = h("p.sub", { "aria-live": "polite" });
     if (conn) {
       add(v, h("section.card", null, [

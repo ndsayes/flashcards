@@ -23,6 +23,7 @@ private repository.
 | `app.js` | Screens, review order, sync and chat |
 | `ui.js` | Draws text and pictures from the data on a card |
 | `app.css` | Looks, light and dark |
+| `DESIGN.md` | The design rules and the reasons for them |
 | `sw.js` | Offline support |
 | `test.js` | Self-check: `node test.js` |
 | `tools/stamp.js` | Run before every push, so installed copies update: `node tools/stamp.js` |

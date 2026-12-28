@@ -1,0 +1,32 @@
+# Design
+
+This app follows the look first settled in the IB Technicals app. The full rules, with every size and colour,
+are in that project's [DESIGN.md](https://github.com/ndsayes/ib-interview-prep/blob/main/DESIGN.md) and
+[app.css](https://github.com/ndsayes/ib-interview-prep/blob/main/app.css). This page is the short version, plus
+the choices that are particular to flashcards.
+
+## Shared rules
+
+| Rule | Why |
+|---|---|
+| Pale grey page with white cards by day, true black with dark grey cards at night. It follows the phone. | One look that suits both, with no setting to manage |
+| One blue, used only for things you can tap. Numbers and progress stay black or white. | If it is blue, it does something |
+| Green, amber and red only for right, half right and wrong | Colour carries one meaning |
+| The phone's own font. 17px text, 34px screen titles, 21px card titles. | Reads like the rest of the phone |
+| Thin 1px lines. No shadows, no colour fades. | The words are the loudest thing on the screen |
+| 18px corners on cards, 11px on boxes inside them, fully round buttons | Shape says what is a button |
+| Frosted bar at the bottom with four places, the current one in blue | Every main screen is one tap away |
+| Buttons shrink slightly while pressed (95%), cards a little less (98%) | A tap is felt straight away |
+| Icon: a big white shape in a thin blue frame | "Too much blue" was the note on the first version |
+| All movement is switched off when the phone asks for reduced motion | Accessibility |
+
+## Particular to flashcards
+
+- **The answer box sits directly under the question** on every screen size, with Ask on the left and Check my
+  answer on the right, both blue. It empties when sent.
+- **The chat scrolls inside its own area**, and replies fade in word by word. The page moves up when you send, so
+  the reply never hides behind the bar.
+- **Show answer, and the three marks, sit on top of the bottom bar** as one block, always within reach of a thumb.
+- **Finishing a set** fills the screen with green once, over the usual "Done for now" card.
+- **Screens fade** into each other. The bottom bar stays still while they do.
+- Pictures (statements, bridges, bars, timelines) keep their own colours, because there the colour is the lesson.

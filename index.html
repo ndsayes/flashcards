@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en-CA" data-build="20261224-042137">
+<html lang="en-CA" data-build="20261228-040156">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -18,12 +18,28 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" type="image/png" href="icon-192.png">
-<link rel="stylesheet" href="app.css?v=20261224-042137">
+<link rel="stylesheet" href="app.css?v=20261228-040156">
 </head>
 <body>
 <main id="view" class="view" tabindex="-1"></main>
+
+<nav class="tabbar" aria-label="Main" hidden>
+  <a class="tab" href="#/home" data-tab="home">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/></svg><span>Sections</span>
+  </a>
+  <a class="tab" href="#/study/due" data-tab="due">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="14" height="13" rx="2"/><path d="M7 3h12a2 2 0 0 1 2 2v11"/></svg><span>Due today</span>
+  </a>
+  <a class="tab" href="#/study/priority" data-tab="priority">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9-5.2-2.8-5.2 2.8 1-5.9-4.3-4.1 5.9-.8z"/></svg><span>Top priority</span>
+  </a>
+  <a class="tab" href="#/settings" data-tab="settings">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></svg><span>Settings</span>
+  </a>
+</nav>
+
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
-<script src="ui.js?v=20261224-042137"></script>
-<script src="app.js?v=20261224-042137"></script>
+<script src="ui.js?v=20261228-040156"></script>
+<script src="app.js?v=20261228-040156"></script>
 </body>
 </html>
