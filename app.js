@@ -89,6 +89,9 @@
     const last = tries(id).slice(-1)[0];
     if (!last || last.text !== text || last.r != null) setTries(id, tries(id).concat({ t: Date.now(), text }));
   }
+  // The answer being talked about in this chat is not an earlier one, or Claude would compare it with itself.
+  const inChat = (x, sent) => sent.some((m) => m.text === "My answer: " + x.text);
+  const earlier = (id, sent) => tries(id).filter((x, i, all) => i < all.length - 1 || !inChat(x, sent));
   const SITTING = 2 * 3600e3; // an answer this recent belongs to the card being marked now
   function rate(id, right) {
     const last = tries(id).slice(-1)[0];
@@ -118,7 +121,7 @@
     priority: { name: "Top priority", cards: () => D.cards.filter((c) => c.priority) },
   };
   const scopeOf = (k) => SCOPES[k] || { name: sectionOf(k).title, cards: () => inSection(k) };
-  window.FC = { queue, nextDue, rate, merge, repair, tries, addTry, closed, nextStop, S }; // for the self-check (test.js)
+  window.FC = { queue, nextDue, rate, merge, repair, tries, addTry, earlier, closed, nextStop, S }; // for the self-check (test.js)
 
   // =====================================================================================================
   // 3. Screens. The address after # says which one, so Back works.
@@ -383,8 +386,8 @@
   // =====================================================================================================
   // 5. Chat about one card. The relay (a small script with the API key) passes it to Claude.
   // =====================================================================================================
-  // The card as text, for the chat and for "Copy for Claude".
-  function cardText(c) {
+  // The card as text, for the chat (`sent` is what the chat holds) and for "Copy for Claude".
+  function cardText(c, sent) {
     const out = [];
     const t = (list) => (list || []).map((b) => (typeof b === "string" ? plain(b) : b.h ? plain(b.h) : b.ul ? b.ul.map((x) => "- " + plain(x)).join("\n") : b.eq ? plain(b.eq) : b.fig && b.fig.type === "ranges" ? b.fig.title + ": " + b.fig.items.map((x) => x[0] + " " + b.fig.pre + x[1] + " to " + b.fig.pre + x[2]).join("; ") : "")).filter(Boolean).join("\n");
     const part = (title, body) => body && out.push("## " + title + "\n" + body);
@@ -398,7 +401,7 @@
     part(label("angle", "In practice"), t(c.angle));
     part("Real deals", (c.deals || []).map((d) => plain(d.name) + ": " + t(d.b) + " Source: " + d.src.map((x) => x.filter(Boolean).join(" ")).join("; ")).join("\n"));
     part("Follow-up", c.push && plain(c.push.q) + "\n" + t(c.push.a));
-    part("My answers so far, oldest first", tries(c.id).slice(-6).map((x) => "[" + when(x.t) + ", " + marking(x) + "]\n" + x.text).join("\n\n"));
+    part("My answers so far, oldest first", earlier(c.id, sent).slice(-6).map((x) => "[" + when(x.t) + ", " + marking(x) + "]\n" + x.text).join("\n\n"));
     return out.join("\n\n");
   }
 
@@ -491,10 +494,11 @@
       if (text) { addTry(c.id, text); empty(); onTry(); }
     }
     function check() {
-      const text = field.value.trim();
+      const text = field.value.trim(), last = tries(c.id).slice(-1)[0];
       if (busy) return;
       if (text) { addTry(c.id, text); store("draft", null); onTry(); send("My answer: " + text, true); }
-      else if (tries(c.id).length) send("Check my latest answer.");
+      else if (last && inChat(last, msgs().slice(cut()))) send("Check my latest answer.");
+      else if (last && isFlipped()) send("My answer: " + last.text); // saved by Show answer, not sent yet
       else { toast("Type or dictate your answer first."); field.focus(); }
     }
     async function send(text, fromBox) {
@@ -502,7 +506,7 @@
       if (!text || busy) return;
       busy = sendBtn.disabled = checkBtn.disabled = true;
       err.textContent = "";
-      const ask = msgs().concat({ role: "user", text, t: Date.now() });
+      const ask = msgs().concat({ role: "user", text, t: Date.now() }), sent = ask.slice(cut()).slice(-21);
       // The box empties straight away. What was in it comes back if sending fails.
       const typed = fromBox ? field.value : "";
       if (typed) field.value = "";
@@ -529,7 +533,7 @@
         const res = await fetch(RELAY, {
           method: "POST",
           headers: { "Content-Type": "application/json", Authorization: "Bearer " + ((conn && conn.pass) || "local") },
-          body: JSON.stringify({ model: S.set.model || MODELS[0][0], flipped: isFlipped(), card: cardText(c), messages: ask.slice(cut()).slice(-21).map((m) => ({ role: m.role, content: m.text })) }),
+          body: JSON.stringify({ model: S.set.model || MODELS[0][0], flipped: isFlipped(), card: cardText(c, sent), messages: sent.map((m) => ({ role: m.role, content: m.text })) }),
         });
         if (!res.ok) throw new Error((await res.text()).slice(0, 200) || "The chat answered with an error (" + res.status + ").");
         // One small JSON object per line: { t: text } as it is written, then { end } or { error }.
@@ -577,7 +581,7 @@
       hint, log, err,
       // One box: what you type, with its two buttons along the bottom. A tap anywhere in it starts typing.
       h("div.ask-box", { onclick: (e) => { if (!e.target.closest("button")) field.focus(); } }, [field, h("div.ask-foot", null, [checkBtn, sendBtn])]),
-      h("div.chips", null, [SHORTCUTS.map(([name, text]) => h("button.chip", { type: "button", onclick: () => send(text) }, name)), h("button.chip", { type: "button", onclick: () => copy(cardText(c) + "\n\n## My question\n" + (field.value.trim() || "Help me understand this card."), "Copied. Paste it into the Claude app.") }, "Copy for Claude")]),
+      h("div.chips", null, [SHORTCUTS.map(([name, text]) => h("button.chip", { type: "button", onclick: () => send(text) }, name)), h("button.chip", { type: "button", onclick: () => copy(cardText(c, []) + "\n\n## My question\n" + (field.value.trim() || "Help me understand this card."), "Copied. Paste it into the Claude app.") }, "Copy for Claude")]),
     ]);
     flipped(isFlipped());
     return { flipped, keepAnswer };

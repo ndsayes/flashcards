@@ -8,7 +8,7 @@ vm.runInNewContext(fs.readFileSync(path.join(__dirname, "app.js"), "utf8"), {
   window: win, document: el, navigator: {}, history: { replaceState() {} }, location: { hostname: "example.test", hash: "" }, console, setTimeout() {}, clearTimeout() {}, Date, Math, JSON, Object, Promise,
   localStorage: { getItem: (k) => (k in saved ? saved[k] : null), setItem: (k, v) => (saved[k] = v) }, caches: { open: () => Promise.reject(new Error("none")) },
 });
-const { queue, nextDue, rate, merge, repair, tries, addTry, closed, nextStop, S } = win.FC;
+const { queue, nextDue, rate, merge, repair, tries, addTry, earlier, closed, nextStop, S } = win.FC;
 const at = (s) => new Date(s).getTime(), same = (a, b) => assert.strictEqual(new Date(a).toString(), new Date(b).toString());
 
 // Due dates: wrong comes back in ten minutes, right after 1, 2, 4 and 7 days, from 4 a.m.
@@ -46,6 +46,13 @@ assert.strictEqual(tries("m").map((x) => x.text + ":" + x.r).join(), "one:0,one:
 S.mine.p = { items: [{ t: Date.now() - 864e5, text: "yesterday" }], u: 1 }; rate("p", true);
 assert.strictEqual(tries("p")[0].r, undefined);
 assert.strictEqual(merge(repair({ mine: { x: { u: 1, items: [] } } }), repair({ mine: { x: { u: 2, items: [{ t: 1, text: "a" }] } } })), true);
+
+// What Claude is told I answered before: never the answer being checked, always the ones before it.
+const chat = (...a) => a.map((x) => ({ text: "My answer: " + x })), before = (id, sent) => earlier(id, sent).map((x) => x.text).join();
+addTry("e", "one"); assert.strictEqual(before("e", chat("one")), "");
+assert.strictEqual(before("e", []), "one"); // saved but not sent, or a new chat
+addTry("e", "two"); assert.strictEqual(before("e", chat("one", "two")), "one");
+rate("e", true); addTry("e", "two"); assert.strictEqual(before("e", chat("two")), "one,two"); // really the same words again
 
 // A reply being written: only whole words are shown, all of it at the end, and half-open bold never shows stars.
 assert.strictEqual(nextStop("one two thr", 0, false), 4);
