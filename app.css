@@ -48,9 +48,11 @@ body:has(.actions) { --act-h: 64px; }
 /* The way back stays at the top while a section's list scrolls under it. It rests 14px lower, where .view starts. */
 .pin { position: sticky; top: -14px; z-index: 4; margin: calc(-14px - env(safe-area-inset-top)) calc(-16px - env(safe-area-inset-right)) 0 calc(-16px - env(safe-area-inset-left)); padding: calc(env(safe-area-inset-top) + 14px) calc(env(safe-area-inset-right) + 16px) 0 calc(env(safe-area-inset-left) + 16px); }
 /* Its frosting fades out downwards, so the list melts away under it with no edge. --melt is where, from the bottom, it is
-   at full strength. The long fade would dim the title at rest, so it comes in over the first bit of scrolling. */
+   at full strength. The long fade would dim the title at rest, so it comes in over the first bit of scrolling,
+   and never on a list too short to scroll. */
+@keyframes melt { to { opacity: 1; } }
 .pin::before { --melt: 30px; content: ""; position: absolute; inset: 0 0 calc(18px - var(--melt)); z-index: -1; pointer-events: none; background: color-mix(in srgb, var(--bg) 88%, transparent); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); --fade: linear-gradient(to top, transparent, rgba(0,0,0,.25) calc(var(--melt) * .3), rgba(0,0,0,.75) calc(var(--melt) * .7), #000 var(--melt)); -webkit-mask-image: var(--fade); mask-image: var(--fade); }
-@supports (animation-timeline: scroll()) { .pin::before { --melt: 46px; animation: fade linear both; animation-timeline: scroll(); animation-range: 0 30px; } }
+@supports (animation-timeline: scroll()) { .pin::before { --melt: 46px; opacity: 0; animation: melt linear both; animation-timeline: scroll(); animation-range: 0 30px; } }
 .step { display: flex; flex: none; gap: 18px; } .step a { white-space: nowrap; display: inline-flex; align-items: center; min-height: 44px; text-decoration: none; }
 .sub { font-size: 15px; color: var(--muted); }
 .bar > .sub { flex: none; font-variant-numeric: tabular-nums; }
