@@ -16,7 +16,7 @@ the choices that are particular to flashcards.
 | Thin 1px lines. No shadows, no colour fades. | The words are the loudest thing on the screen |
 | 18px corners on cards, 11px on boxes inside them, fully round buttons | Shape says what is a button |
 | Frosted bar at the bottom with four places, the current one in blue | Every main screen is one tap away |
-| Buttons are small: 38 to 40px tall, 15px text, as wide as their words and never the full width. The area a finger can hit is a little larger than what shows. | "Buttons are too big" was the note on the first version |
+| Buttons are small: 38 to 40px tall, 15px text, as wide as their words. The area a finger can hit is a little larger than what shows. The one exception is Show answer, which stays 48px tall and full width. | "Buttons are too big" was the note on the first version, and "keep Show answer as it was" on the second |
 | Buttons shrink slightly while pressed (95%), cards a little less (98%) | A tap is felt straight away |
 | Icon: a big white shape in a thin blue frame | "Too much blue" was the note on the first version |
 | All movement is switched off when the phone asks for reduced motion | Accessibility |

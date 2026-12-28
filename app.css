@@ -39,7 +39,7 @@ button, textarea, input { font: inherit; color: inherit; letter-spacing: inherit
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* page frame. --act-h is the height of the buttons above the tab bar, on screens that have them. */
-body:has(.actions) { --act-h: 54px; }
+body:has(.actions) { --act-h: 64px; }
 .view { max-width: 640px; margin: 0 auto; outline: none; padding: calc(env(safe-area-inset-top) + 14px) calc(env(safe-area-inset-right) + 16px) calc(env(safe-area-inset-bottom) + var(--tab-h) + var(--act-h) + 28px) calc(env(safe-area-inset-left) + 16px); }
 .top { margin: 8px 0 16px; }
 .bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
@@ -143,8 +143,9 @@ body:has(.actions) .tabbar { border-top-color: transparent; }
 .tab svg { width: 25px; height: 25px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .tab[aria-current="page"] { color: var(--accent); }
 .actions { bottom: calc(env(safe-area-inset-bottom) + var(--tab-h)); z-index: 5; padding: 10px calc(env(safe-area-inset-right) + 16px) 4px calc(env(safe-area-inset-left) + 16px); }
-.actions-in { display: flex; justify-content: center; }
-.actions .btn.pri { min-width: 168px; min-height: 40px; }
+/* Show answer is the one big button: full width, 48px. Wrong and Right keep the bar the same height. */
+.actions-in { max-width: 608px; min-height: 48px; margin: 0 auto; display: flex; align-items: center; justify-content: center; }
+.actions .btn.pri { flex: 1; min-height: 48px; padding: 11px 22px; font-size: 17px; }
 .rate { display: flex; gap: 10px; }
 .rbtn { appearance: none; min-width: 120px; min-height: 40px; padding: 6px 18px; font-size: 15px; border-radius: 9999px; border: 1.5px solid; background: var(--panel); font-weight: 600; cursor: pointer; }
 .rbtn.wrong { color: var(--wrong); border-color: var(--wrong); } .rbtn.right { color: var(--right); border-color: var(--right); }
