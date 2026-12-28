@@ -284,7 +284,7 @@
   function section(v, code) {
     const cards = inSection(code), left = queue(cards, Date.now()).length;
     add(v, [
-      back("#/home", "Sections"),
+      h("div.pin", null, back("#/home", "Sections")),
       h("h1", null, sectionOf(code).title),
       progress(cards),
       left ? h("a.btn.pri.wide", { href: "#/study/" + code }, "Study " + plural(left, "card"))

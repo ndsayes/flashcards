@@ -28,6 +28,8 @@ the choices that are particular to flashcards.
   It empties when sent.
 - **Search sits at the top of the first screen** and works as you type, on the same screen, so the keyboard stays up.
   Cards with the words in the question come first, then in the answer, then anywhere else on the card.
+- **The way back to Sections stays at the top** while a section's list scrolls under it, frosted like the bottom bar.
+  On a card it scrolls away, so the card has the whole screen.
 - **Going back returns to where you were** in a list. Opening a section from the list starts at its top.
 - **The chat scrolls inside its own area**, and replies fade in word by word. The page moves up when you send, so
   the reply never hides behind the bar.

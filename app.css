@@ -45,6 +45,8 @@ body:has(.actions) { --act-h: 64px; }
 .bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .top.bar { align-items: baseline; }
 .back, .link { appearance: none; background: none; border: 0; padding: 0; cursor: pointer; display: inline-flex; align-items: center; min-height: 44px; color: var(--accent); text-decoration: none; }
+/* The way back stays at the top while a section's list scrolls under it. It rests 14px lower, where .view starts. */
+.pin { position: sticky; top: -14px; z-index: 4; margin: calc(-14px - env(safe-area-inset-top)) calc(-16px - env(safe-area-inset-right)) 0 calc(-16px - env(safe-area-inset-left)); padding: calc(env(safe-area-inset-top) + 14px) calc(env(safe-area-inset-right) + 16px) 0 calc(env(safe-area-inset-left) + 16px); background: color-mix(in srgb, var(--bg) 80%, transparent); -webkit-backdrop-filter: saturate(180%) blur(20px); backdrop-filter: saturate(180%) blur(20px); }
 .step { display: flex; flex: none; gap: 18px; } .step a { white-space: nowrap; display: inline-flex; align-items: center; min-height: 44px; text-decoration: none; }
 .sub { font-size: 15px; color: var(--muted); }
 .bar > .sub { flex: none; font-variant-numeric: tabular-nums; }
