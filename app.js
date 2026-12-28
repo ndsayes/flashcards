@@ -290,7 +290,6 @@
       h("button.rbtn.wrong", { type: "button", onclick: () => onRate(false) }, "Wrong"),
       h("button.rbtn.right", { type: "button", onclick: () => onRate(true) }, "Right"),
     ]);
-    const askBtn = h("button.btn.ask-btn", { type: "button", onclick: () => { side.scrollIntoView({ behavior: "smooth", block: "start" }); } }, "Ask Claude");
     const foot = h("div.actions", null, h("div.actions-in"));
     function flip() {
       chat.keepAnswer();
@@ -305,7 +304,7 @@
     }
     function actions() {
       foot.firstChild.textContent = "";
-      add(foot.firstChild, flipped ? [askBtn, rateRow] : showBtn); // the back is long, so offer a way up to the box
+      add(foot.firstChild, flipped ? rateRow : showBtn);
     }
 
     add(main, [
@@ -459,8 +458,9 @@
     const draft = load("draft", null);
     const field = h("textarea.field.ask-field", { value: draft && draft.id === c.id ? draft.text : "", placeholder: "Type or dictate your answer, or ask a question", "aria-label": "Your answer or question", oninput: () => store("draft", { id: c.id, text: field.value }) });
     const empty = () => { field.value = ""; store("draft", null); };
-    const checkBtn = h("button.btn.pri", { type: "button", onclick: check }, "Check my answer");
-    const sendBtn = h("button.btn.pri", { type: "button", onclick: () => send(field.value, true) }, "Ask");
+    const checkBtn = h("button.btn.soft", { type: "button", onclick: check }, "Check my answer");
+    const sendBtn = h("button.send", { type: "button", "aria-label": "Send", onclick: () => send(field.value, true) });
+    sendBtn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>';
     let busy = false, pending = []; // pending: the question just sent and the reply being written
     const msgs = () => (S.chat[c.id] || { msgs: [] }).msgs;
     const cut = () => (S.chat[c.id] || {}).cut || 0;
@@ -575,8 +575,8 @@
     add(side, [
       h("div.bar", null, [h("h2", null, "Answer or ask Claude"), h("button.link", { type: "button", onclick: () => log.animate({ opacity: 0 }, 180).finished.then(() => { if (msgs().length) keep(msgs(), msgs().length); from = msgs().length; draw(); }) }, "New chat")]),
       hint, log, err,
-      field,
-      h("div.btn-row", null, [sendBtn, checkBtn]),
+      // One box: what you type, with its two buttons along the bottom. A tap anywhere in it starts typing.
+      h("div.ask-box", { onclick: (e) => { if (!e.target.closest("button")) field.focus(); } }, [field, h("div.ask-foot", null, [checkBtn, sendBtn])]),
       h("div.chips", null, [SHORTCUTS.map(([name, text]) => h("button.chip", { type: "button", onclick: () => send(text) }, name)), h("button.chip", { type: "button", onclick: () => copy(cardText(c) + "\n\n## My question\n" + (field.value.trim() || "Help me understand this card."), "Copied. Paste it into the Claude app.") }, "Copy for Claude")]),
     ]);
     flipped(isFlipped());

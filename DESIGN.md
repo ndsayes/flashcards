@@ -16,17 +16,19 @@ the choices that are particular to flashcards.
 | Thin 1px lines. No shadows, no colour fades. | The words are the loudest thing on the screen |
 | 18px corners on cards, 11px on boxes inside them, fully round buttons | Shape says what is a button |
 | Frosted bar at the bottom with four places, the current one in blue | Every main screen is one tap away |
+| Buttons are small: 38 to 40px tall, 15px text, as wide as their words and never the full width. The area a finger can hit is a little larger than what shows. | "Buttons are too big" was the note on the first version |
 | Buttons shrink slightly while pressed (95%), cards a little less (98%) | A tap is felt straight away |
 | Icon: a big white shape in a thin blue frame | "Too much blue" was the note on the first version |
 | All movement is switched off when the phone asks for reduced motion | Accessibility |
 
 ## Particular to flashcards
 
-- **The answer box sits directly under the question** on every screen size, with Ask on the left and Check my
-  answer on the right, both blue. It empties when sent.
+- **The answer box sits directly under the question** on every screen size. Its two buttons are inside it: a small
+  Check my answer on the left, and a round send arrow on the right that turns blue once there is something to send.
+  It empties when sent.
 - **The chat scrolls inside its own area**, and replies fade in word by word. The page moves up when you send, so
   the reply never hides behind the bar.
-- **Show answer, and the three marks, sit on top of the bottom bar** as one block, always within reach of a thumb.
+- **Show answer, and the two marks, sit on top of the bottom bar** as one block, always within reach of a thumb.
 - **Finishing a set** fills the screen with green once, over the usual "Done for now" card.
 - **Screens fade** into each other. The bottom bar stays still while they do.
 - Pictures (statements, bridges, bars, timelines) keep their own colours, because there the colour is the lesson.
